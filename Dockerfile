@@ -1,0 +1,34 @@
+# gpi-rdf: glycan-protein interactions of PDB entries as RDF (GPI)
+#   docker build -t gpi-rdf .
+#   docker run --rm -v REPO:/repository:ro -v OUT:/out gpi-rdf \
+#       batch --repository /repository --out /out --mode update --jobs 0
+FROM mambaorg/micromamba:2.0.5
+
+ARG PROLIF_COMMIT=d8b1cbddd46aa6795d36aea81c6a188442fdfa25
+
+# exact conda-forge builds (docker/conda-lock-linux-64.txt, exported from an image
+# built from environment.yml; see README "Updating the image")
+COPY --chown=$MAMBA_USER:$MAMBA_USER docker/conda-lock-linux-64.txt /tmp/conda-lock.txt
+RUN micromamba install -y -n base -f /tmp/conda-lock.txt \
+ && micromamba clean --all --yes
+
+ARG MAMBA_DOCKERFILE_ACTIVATE=1
+# glycan-enabled ProLIF, pinned to a commit of glycoanalysis/ProLIF
+RUN pip install --no-cache-dir --no-deps \
+      "prolif @ https://github.com/glycoanalysis/ProLIF/archive/${PROLIF_COMMIT}.tar.gz"
+
+COPY --chown=$MAMBA_USER:$MAMBA_USER pyproject.toml README.md /src/
+COPY --chown=$MAMBA_USER:$MAMBA_USER src /src/src
+RUN pip install --no-cache-dir --no-deps /src \
+ && gpi-rdf --version \
+ && python -c "import prolif, pdbfixer, openmm, gemmi, pyshacl; print('prolif', prolif.__version__)"
+
+LABEL org.opencontainers.image.source="https://github.com/glycoanalysis/gpi-rdf" \
+      org.opencontainers.image.description="Glycan-protein interactions of PDB entries as RDF (GPI)" \
+      org.opencontainers.image.licenses="Apache-2.0"
+
+ENV PYTHONDONTWRITEBYTECODE=1 MPLBACKEND=Agg \
+    GPI_PROLIF_VERSION=glycoanalysis/ProLIF@${PROLIF_COMMIT}
+WORKDIR /tmp
+ENTRYPOINT ["/usr/local/bin/_entrypoint.sh", "gpi-rdf"]
+CMD ["--help"]

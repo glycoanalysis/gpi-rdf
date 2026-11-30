@@ -1,0 +1,47 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gpi-rdf"
+description = "Glycan-protein interactions of PDB entries as RDF (GPI) for GlycoNAVI TCarp"
+readme = "README.md"
+license = { text = "Apache-2.0" }
+requires-python = ">=3.10"
+dynamic = ["version"]
+dependencies = [
+    # glycan-enabled ProLIF; the Docker image pins the commit
+    "prolif @ git+https://github.com/glycoanalysis/ProLIF@master",
+    "rdflib>=7",
+    "pyshacl>=0.26",
+    "gemmi",
+    # openmm and pdbfixer come from conda-forge (see Dockerfile)
+]
+
+[project.optional-dependencies]
+test = ["pytest>=8"]
+
+[project.scripts]
+gpi-rdf = "gpi_rdf.cli:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "gpi_rdf.__version__" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+"gpi_rdf.data" = ["*.ttl"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["slow: runs PDBFixer and ProLIF on real entries"]
+filterwarnings = ["ignore::DeprecationWarning"]
+
+[tool.ruff]
+line-length = 88
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "PL"]
+ignore = ["PLR2004", "E501", "PLR0913", "PLR0915"]  # long lines are left to the formatter
