@@ -1,0 +1,390 @@
+"""Typed glycan-protein interactions of one mmCIF entry as RDF (GPI).
+
+- one gpi:InteractionProfile per glycan copy (entity + label_asym_id) x model
+  x altloc; the interactions hang from it
+- per glycan entity: gpi:GlycanEntity with WURCS and residue-level summaries
+  with frequencies over models and conformers (NMR ensembles, altlocs)
+- IRIs use the extended PDB ID as TCarp does
+  (http://glycoinfo.org/pdb/pdb_00001ax1/gpi/...)
+- atoms: TCarp-style atom_site IRIs https://rdf.wwpdb.org/pdb/{pid}/atom_site/{id}
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+import tempfile
+import urllib.parse
+import warnings
+from dataclasses import dataclass, field
+from decimal import Decimal
+from pathlib import Path
+
+import prolif as plf
+from prolif.io.glycan import _read_text, drop_attachment_interactions, read_glycan_cif
+from rdflib import RDF, RDFS, XSD, Graph, Literal, URIRef
+from rdkit import RDLogger
+
+from . import __version__
+from .cif import (
+    atom_key,
+    atom_site_index,
+    conformers,
+    entity_info,
+    ions_molecule,
+    pdb_ids,
+    revision_date,
+)
+from .namespaces import (
+    CC,
+    CCBY,
+    DCTERMS,
+    FOAF,
+    GLYCAN,
+    GPI,
+    OBO,
+    PAV,
+    PROV,
+    SIO,
+    bind,
+)
+from .protein import protein_with_h
+
+RDLogger.DisableLog("rdApp.*")
+warnings.filterwarnings("ignore")
+
+ANGSTROM, DEGREE = OBO.UO_0000019, OBO.UO_0000185
+SOFTWARE = URIRef("https://github.com/glycoanalysis/gpi-rdf")
+PROLIF = URIRef("https://github.com/glycoanalysis/ProLIF")
+DEFAULT_FIGURE_BASE = "https://public.glyconavi.org/gpi/figures"
+
+
+def dec(value: float, ndigits: int) -> Literal:
+    """xsd:decimal literal (a Decimal value, so that it validates in memory)."""
+    return Literal(Decimal(str(round(float(value), ndigits))), datatype=XSD.decimal)
+
+
+class CHPiRing(plf.interactions.CHPi):
+    """CH-pi restricted to sugar ring C-H (no exocyclic CH2 / methyl)."""
+
+    def __init__(self, **kwargs):
+        super().__init__(ch="[#6X4;R]-[#1]", **kwargs)
+
+
+# every ProLIF interaction that is meaningful with the glycan as the ligand.
+# WaterBridge is left out: it needs waters with oriented hydrogens.
+PROTEIN_INTERACTIONS = [
+    "CHPi",
+    "CHPiRing",
+    "HBDonor",
+    "HBAcceptor",
+    "ImplicitHBDonor",
+    "ImplicitHBAcceptor",
+    "Anionic",
+    "Cationic",
+    "Hydrophobic",
+    "FaceToFace",
+    "EdgeToFace",
+    "CationPi",
+    "PiCation",
+    "XBDonor",
+    "XBAcceptor",
+    "VdWContact",
+]
+ION_INTERACTIONS = ["MetalAcceptor"]  # the glycan chelates a metal ion
+
+# ProLIF class -> (gpi class, glycan role, IRI slug)
+TYPES = {
+    "CHPi": (GPI.CHPiInteraction, GPI.CH, "chpi"),
+    "CHPiRing": (GPI.CHPiInteraction, GPI.CH, "chpi-ring"),
+    "HBDonor": (GPI.HydrogenBond, GPI.Donor, "hbond-donor"),
+    "HBAcceptor": (GPI.HydrogenBond, GPI.Acceptor, "hbond-acceptor"),
+    "ImplicitHBDonor": (GPI.HydrogenBond, GPI.Donor, "hbond-implicit-donor"),
+    "ImplicitHBAcceptor": (GPI.HydrogenBond, GPI.Acceptor, "hbond-implicit-acceptor"),
+    "Cationic": (GPI.SaltBridge, GPI.Cation, "saltbridge-cation"),
+    "Anionic": (GPI.SaltBridge, GPI.Anion, "saltbridge-anion"),
+    "Hydrophobic": (GPI.HydrophobicContact, None, "hydrophobic"),
+    "FaceToFace": (GPI.FaceToFacePiStacking, GPI.Ring, "pistack-ff"),
+    "EdgeToFace": (GPI.EdgeToFacePiStacking, GPI.Ring, "pistack-ef"),
+    "CationPi": (GPI.CationPiInteraction, GPI.Cation, "cationpi"),
+    "PiCation": (GPI.CationPiInteraction, GPI.Ring, "pication"),
+    "XBDonor": (GPI.HalogenBond, GPI.Donor, "xbond-donor"),
+    "XBAcceptor": (GPI.HalogenBond, GPI.Acceptor, "xbond-acceptor"),
+    "VdWContact": (GPI.VanDerWaalsContact, None, "vdw"),
+    "MetalAcceptor": (GPI.MetalCoordination, GPI.Acceptor, "metal"),
+}
+# ProLIF metadata key -> (gpi measurement class, unit)
+MEASUREMENTS = {
+    "distance": (GPI.InteratomicDistance, ANGSTROM),
+    "h_distance": (GPI.HydrogenCentroidDistance, ANGSTROM),
+    "chpi_angle": (GPI.CHCentroidAngle, DEGREE),
+    "normal_angle": (GPI.RingNormalAngle, DEGREE),
+    "plane_angle": (GPI.RingPlaneAngle, DEGREE),
+    "DHA_angle": (GPI.DHAAngle, DEGREE),
+    "angle": (GPI.InteractionAngle, DEGREE),
+}
+FIGURE_EXCLUDE = {"VdWContact", "CHPiRing", "HBDonor", "HBAcceptor"}
+
+
+@dataclass
+class EntryResult:
+    short: str
+    pid: str
+    graph: Graph
+    figdir: Path  # temporary directory with the figures of the entry
+    interactions: int = 0
+    summaries: int = 0
+    conformers: int = 0
+    revision_date: str | None = None
+    figures: list[str] = field(default_factory=list)
+
+    @property
+    def empty(self) -> bool:
+        return self.interactions == 0
+
+
+def convert_entry(  # noqa: PLR0912, PLR0915
+    cif: Path | str,
+    workdir: Path,
+    *,
+    figure_base: str = DEFAULT_FIGURE_BASE,
+    max_models: int | None = None,
+    prolif_version: str = "unknown",
+    figures: bool = True,
+) -> EntryResult:
+    """Compute the GPI graph of one mmCIF entry. Figures are written to
+    ``workdir/figures``; ``workdir`` also holds the temporary receptor files."""
+    text = _read_text(Path(cif))
+    short, pid = pdb_ids(text)
+    entities = entity_info(text)
+    rev = revision_date(text)
+    figdir = workdir / "figures"
+    figdir.mkdir(parents=True, exist_ok=True)
+
+    g = Graph()
+    bind(g)
+    root = f"http://glycoinfo.org/pdb/{pid}/gpi"
+    tcarp_entry = URIRef(f"http://glycoinfo.org/pdb/{pid}")
+    activity = URIRef(f"{root}/activity")
+    now = dt.datetime.now(dt.timezone.utc).replace(microsecond=0)
+    g.add((activity, RDF.type, PROV.Activity))
+    g.add((activity, RDFS.label, Literal(f"GPI calculation for {pid}")))
+    g.add((activity, PROV.wasAssociatedWith, SOFTWARE))
+    g.add((activity, PROV.startedAtTime, Literal(now, datatype=XSD.dateTime)))
+    g.add((activity, PROV.used, URIRef(f"https://files.rcsb.org/download/{short}.cif")))
+    params = {
+        "interactions": PROTEIN_INTERACTIONS + ION_INTERACTIONS,
+        "CHPiRing": {"ch": "[#6X4;R]-[#1]"},
+        "attachment_contacts": "dropped",
+        "protein_hydrogens": "PDBFixer pH 7.0",
+    }
+    g.add((activity, GPI.parameters, Literal(json.dumps(params))))
+    if rev:
+        g.add((activity, GPI.mmcif_revision_date, Literal(rev, datatype=XSD.date)))
+    g.add((SOFTWARE, RDF.type, PROV.SoftwareAgent))
+    g.add((SOFTWARE, RDFS.label, Literal("glycoanalysis/gpi-rdf")))
+    g.add((SOFTWARE, PAV.version, Literal(__version__)))
+    g.add((activity, PROV.used, PROLIF))
+    g.add((PROLIF, RDF.type, PROV.SoftwareAgent))
+    g.add((PROLIF, RDFS.label, Literal("glycoanalysis/ProLIF")))
+    g.add((PROLIF, PAV.version, Literal(prolif_version)))
+
+    def atom(info: dict) -> URIRef:
+        iri = URIRef(f"https://rdf.wwpdb.org/pdb/{pid}/atom_site/{info['id']}")
+        if (iri, DCTERMS.identifier, None) not in g:
+            g.add((iri, DCTERMS.identifier, Literal(info["id"])))
+            label = (
+                f"{info['comp_id']} {info['label_asym_id']} "
+                f"{info['auth'][1]} {info['atom']}"
+            )
+            g.add((iri, RDFS.label, Literal(label)))
+        return iri
+
+    def measure(node: URIRef, key: str, value: float) -> None:
+        cls, unit = MEASUREMENTS[key]
+        m = URIRef(f"{node}/{key}")
+        g.add((node, SIO.SIO_000216, m))
+        g.add((m, RDF.type, cls))
+        g.add((m, SIO.SIO_000300, dec(float(value), 3)))
+        g.add((m, SIO.SIO_000221, unit))
+
+    def entity_node(eid: str) -> URIRef:
+        node = URIRef(f"{root}/entity/{eid}")
+        if (node, RDF.type, None) in g:
+            return node
+        info = entities.get(eid, {})
+        g.add((node, RDF.type, GPI.GlycanEntity))
+        g.add((node, RDFS.label, Literal(f"{pid} entity {eid}")))
+        g.add((node, DCTERMS.identifier, Literal(f"{pid}.entity.{eid}")))
+        g.add((node, GPI.has_entity, URIRef(f"https://rdf.wwpdb.org/pdb/{short}/entity/{eid}")))  # fmt: skip
+        g.add((node, GPI.entity_type, Literal(info.get("type", ""))))
+        g.add((node, GPI.about_entry, tcarp_entry))
+        if info.get("type") == "branched":
+            g.add((node, GPI.about_branch_entry, URIRef(f"http://glycoinfo.org/pdb/{pid}/branch_entry/{eid}")))  # fmt: skip
+        if info.get("wurcs"):
+            w = info["wurcs"]
+            g.add((node, GPI.wwpdb_wurcs, Literal(w)))
+            saccharide = "http://glyconavi.org/saccharide/" + urllib.parse.quote(
+                w, safe=""
+            )
+            g.add((node, GLYCAN.has_glycan, URIRef(saccharide)))
+        g.add((node, RDFS.seeAlso, URIRef(f"http://identifiers.org/pdb/{short}")))
+        g.add((node, DCTERMS.license, CCBY))
+        g.add((node, PROV.wasGeneratedBy, activity))
+        return node
+
+    result = EntryResult(
+        short=short, pid=pid, graph=g, figdir=figdir, revision_date=rev
+    )
+    agg: dict = {}
+    copies: dict = {}  # (eid, asym) -> set of (model, alt)
+    for model, alt, ctext in conformers(text, max_models):
+        index = atom_site_index(ctext)
+        try:
+            glycan, attachments = read_glycan_cif(ctext)
+        except ValueError:
+            continue  # no saccharide in this conformer
+        result.conformers += 1
+        with tempfile.TemporaryDirectory(dir=workdir) as tmp:
+            cif_path = Path(tmp) / f"{pid}_m{model}_{alt or 'none'}.cif"
+            cif_path.write_text(ctext)
+            protein = protein_with_h(cif_path, Path(tmp))
+        fp = plf.Fingerprint(PROTEIN_INTERACTIONS, count=True)
+        ifp = drop_attachment_interactions(
+            fp.generate(glycan, protein, metadata=True), attachments
+        )
+        results = [(ifp, protein)]
+        ions = ions_molecule(index)
+        if ions is not None:
+            ion_fp = plf.Fingerprint(ION_INTERACTIONS, count=True)
+            results.append((ion_fp.generate(glycan, ions, metadata=True), ions))
+        for res in glycan.residues.values():
+            info = index.get(atom_key(res, 0))
+            if info:
+                copies.setdefault((info["entity_id"], info["label_asym_id"]), set()).add((model, alt))  # fmt: skip
+
+        fig = None
+        if figures:
+            fig_ifp = {
+                k: {n: h for n, h in v.items() if n not in FIGURE_EXCLUDE}
+                for k, v in ifp.items()
+            }
+            fig_ifp = {k: v for k, v in fig_ifp.items() if v}
+            if fig_ifp:
+                fp.ifp = {0: fig_ifp}
+                fname = f"{pid}_model{model}_alt{alt or 'none'}.html"
+                fp.plot_lignetwork(glycan, kind="frame", frame=0).save(
+                    str(figdir / fname)
+                )
+                result.figures.append(fname)
+                fig = URIRef(f"{figure_base}/{pid}/{fname}")
+                g.add((fig, RDF.type, GPI.InteractionFigure))
+                g.add((fig, DCTERMS["format"], Literal("text/html")))
+                g.add((fig, DCTERMS.license, CCBY))
+                g.add((fig, RDFS.label, Literal(f"{pid} model {model} altloc {alt or 'none'}: 2D interaction diagram")))  # fmt: skip
+
+        profiles: dict = {}
+        for res_ifp, prot_mol in results:
+            for (lres, pres), data in res_ifp.items():
+                for name, hits in data.items():
+                    cls, role, slug = TYPES[name]
+                    for meta in hits:
+                        lig = sorted(i for i in meta["parent_indices"]["ligand"] if glycan.GetAtomWithIdx(i).GetAtomicNum() > 1)  # fmt: skip
+                        prt = sorted(i for i in meta["parent_indices"]["protein"] if prot_mol.GetAtomWithIdx(i).GetAtomicNum() > 1)  # fmt: skip
+                        ls = [index.get(atom_key(glycan, i)) for i in lig]
+                        ps = [index.get(atom_key(prot_mol, i)) for i in prt]
+                        if not ls or not ps or not all(ls) or not all(ps):
+                            continue  # capping H or atoms added by PDBFixer
+                        eid, asym = ls[0]["entity_id"], ls[0]["label_asym_id"]
+                        if (eid, asym) not in profiles:
+                            prof = URIRef(f"{root}/entity/{eid}/asym/{asym}/model/{model}/alt/{alt or 'none'}")  # fmt: skip
+                            profiles[eid, asym] = prof
+                            ent = entity_node(eid)
+                            g.add((prof, RDF.type, GPI.InteractionProfile))
+                            g.add((prof, RDFS.label, Literal(f"{pid} entity {eid} asym {asym} model {model} altloc {alt or 'none'}")))  # fmt: skip
+                            g.add((prof, DCTERMS.identifier, Literal(f"{pid}.e{eid}.{asym}.m{model}.{alt or 'none'}")))  # fmt: skip
+                            g.add((prof, GPI.of_glycan_entity, ent))
+                            g.add((prof, GPI.about_entry, tcarp_entry))
+                            g.add((prof, GPI.label_asym_id, Literal(asym)))
+                            g.add((prof, GPI.model_num, Literal(model)))
+                            g.add((prof, GPI.altloc, Literal(alt or "none")))
+                            g.add((prof, PROV.wasGeneratedBy, activity))
+                            g.add((prof, DCTERMS.license, CCBY))
+                            if fig is not None:
+                                g.add((prof, FOAF.depiction, fig))
+                        prof = profiles[eid, asym]
+                        lid = ",".join(sorted((s["id"] for s in ls), key=int))
+                        pids = ",".join(sorted((s["id"] for s in ps), key=int))
+                        node = URIRef(f"{prof}/interaction/{slug}/{lid}_{pids}")
+                        if (node, RDF.type, None) in g:
+                            continue
+                        result.interactions += 1
+                        g.add((prof, GPI.has_interaction, node))
+                        g.add((node, RDF.type, cls))
+                        g.add((node, RDFS.label, Literal(f"{slug} {lres.name} {lres.chain}{lres.number} {ls[0]['atom']} - {pres.name} {pres.chain}{pres.number}")))  # fmt: skip
+                        g.add((node, GPI.prolif_type, Literal(name)))
+                        if role is not None:
+                            g.add((node, GPI.glycan_role, role))
+                        for s in ls:
+                            g.add((node, GPI.glycan_atom, atom(s)))
+                        for s in ps:
+                            g.add((node, GPI.protein_atom, atom(s)))
+                        for key in MEASUREMENTS:
+                            if key in meta:
+                                measure(node, key, meta[key])
+                        g.add((node, GPI.glycan_comp, CC[lres.name]))
+                        g.add((node, GPI.glycan_auth_asym_id, Literal(lres.chain)))
+                        g.add((node, GPI.glycan_auth_seq_id, Literal(str(lres.number))))
+                        g.add((node, GPI.protein_comp, CC[pres.name]))
+                        g.add((node, GPI.protein_auth_asym_id, Literal(pres.chain)))
+                        g.add(
+                            (node, GPI.protein_auth_seq_id, Literal(str(pres.number)))
+                        )
+                        g.add((node, GPI.protein_label_asym_id, Literal(ps[0]["label_asym_id"])))  # fmt: skip
+                        g.add((node, GPI.protein_label_seq_id, Literal(ps[0]["label_seq_id"])))  # fmt: skip
+                        akey = (eid, asym, name, lres.name, lres.chain, lres.number, pres.name, pres.chain, pres.number)  # fmt: skip
+                        a = agg.setdefault(akey, {"cls": cls, "role": role, "slug": slug,
+                                                  "plabel": (ps[0]["label_asym_id"], ps[0]["label_seq_id"]),
+                                                  "conf": set(), "d": [], "inst": []})  # fmt: skip
+                        a["conf"].add((model, alt))
+                        a["d"].append(float(meta["distance"]))
+                        a["inst"].append(node)
+
+    # residue-level summaries with frequencies over models / conformers
+    for (eid, asym, name, gn, gch, gnum, pn, pch, pnum), a in sorted(
+        agg.items(), key=str
+    ):
+        ent = entity_node(eid)
+        present = copies.get((eid, asym), set())
+        total_models = len({m for m, _ in present}) or 1
+        total_conf = len(present) or 1
+        models = {m for m, _ in a["conf"]}
+        node = URIRef(f"{root}/entity/{eid}/asym/{asym}/residue-interaction/{a['slug']}/{gch}.{gnum}.{gn}_{pch}.{pnum}.{pn}")  # fmt: skip
+        g.add((ent, GPI.has_residue_interaction, node))
+        g.add((node, RDF.type, GPI.ResidueInteractionSummary))
+        g.add((node, RDFS.label, Literal(f"{a['slug']} {gn} {gch}{gnum} - {pn} {pch}{pnum}: {len(models)}/{total_models} models")))  # fmt: skip
+        g.add((node, GPI.interaction_class, a["cls"]))
+        g.add((node, GPI.prolif_type, Literal(name)))
+        if a["role"] is not None:
+            g.add((node, GPI.glycan_role, a["role"]))
+        g.add((node, GPI.label_asym_id, Literal(asym)))
+        g.add((node, GPI.glycan_comp, CC[gn]))
+        g.add((node, GPI.glycan_auth_asym_id, Literal(gch)))
+        g.add((node, GPI.glycan_auth_seq_id, Literal(str(gnum))))
+        g.add((node, GPI.protein_comp, CC[pn]))
+        g.add((node, GPI.protein_auth_asym_id, Literal(pch)))
+        g.add((node, GPI.protein_auth_seq_id, Literal(str(pnum))))
+        g.add((node, GPI.protein_label_asym_id, Literal(a["plabel"][0])))
+        g.add((node, GPI.protein_label_seq_id, Literal(a["plabel"][1])))
+        g.add((node, GPI.model_count, Literal(len(models))))
+        g.add((node, GPI.total_models, Literal(total_models)))
+        g.add((node, GPI.model_frequency, dec(len(models) / total_models, 4)))  # fmt: skip
+        g.add((node, GPI.conformer_count, Literal(len(a["conf"]))))
+        g.add((node, GPI.total_conformers, Literal(total_conf)))
+        g.add((node, GPI.conformer_frequency, dec(len(a["conf"]) / total_conf, 4)))  # fmt: skip
+        g.add((node, GPI.min_distance, dec(min(a["d"]), 3)))  # fmt: skip
+        g.add((node, GPI.mean_distance, dec(sum(a["d"]) / len(a["d"]), 3)))  # fmt: skip
+        for inst in a["inst"]:
+            g.add((node, GPI.has_instance, inst))
+    result.summaries = len(agg)
+    return result

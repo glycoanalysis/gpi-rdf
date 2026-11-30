@@ -1,0 +1,204 @@
+"""Batch over the TCarpRDF repository (or any list of mmCIF files).
+
+TCarpRDF layout (config ``repository.path``, /workspace/tcarprdf/repository):
+  mmcif/divided/{ax}/{1ax1}.cif.gz   mmCIF synchronised from PDBj
+  added.pdb, modified.pdb, obsolete.pdb   weekly lists from PDBj
+  out/turtle/{code}.ttl.gz           TCarp output = entries with glycans
+
+Every entry runs in its own process with a time limit, so that a crash or a
+huge structure does not stop the batch. Failures are logged and skipped.
+"""
+
+from __future__ import annotations
+
+import csv
+import datetime as dt
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from pathlib import Path
+
+from . import __version__
+from .output import MANIFEST_FIELDS, read_manifest, remove_entry, write_manifest
+
+_CODE = re.compile(r"^(?:pdb_0000)?([0-9][0-9a-z]{3})$")
+DONE = {"ok", "no-interaction", "no-glycan"}
+
+
+def normalise(code: str) -> str | None:
+    """4-character PDB ID in lower case, from '1AX1', '1ax1' or 'pdb_00001ax1'."""
+    m = _CODE.match(code.strip().lower())
+    return m.group(1) if m else None
+
+
+def read_codes(path: Path) -> list[str]:
+    if not path.exists():
+        return []
+    codes = []
+    for line in path.read_text().split("\n"):
+        tok = line.split()
+        if tok and (c := normalise(tok[0])):
+            codes.append(c)
+    return list(dict.fromkeys(codes))
+
+
+def tcarp_codes(repo: Path) -> set[str]:
+    """Entries for which TCarp wrote Turtle (i.e. entries with glycans)."""
+    d = repo / "out" / "turtle"
+    if not d.is_dir():
+        return set()
+    return {
+        c
+        for f in d.iterdir()
+        if f.name.endswith(".ttl.gz") and (c := normalise(f.name[: -len(".ttl.gz")]))
+    }
+
+
+def mmcif_path(repo: Path, code: str) -> Path | None:
+    base = repo / "mmcif" / "divided" / code[1:3]
+    for name in (f"{code}.cif.gz", f"{code.upper()}.cif.gz", f"{code}.cif"):
+        if (base / name).exists():
+            return base / name
+    return None
+
+
+def pid_of(code: str) -> str:
+    return f"pdb_0000{code}"
+
+
+def _run_one(
+    cif: Path, out: Path, timeout: int, extra: list[str], ccd: Path | None = None
+) -> dict:
+    cmd = [sys.executable, "-m", "gpi_rdf", "entry", str(cif), "--out", str(out), "--json", *extra]  # fmt: skip
+    t0 = time.monotonic()
+    # one CPU thread per entry: the batch parallelises over entries, so OpenMM,
+    # BLAS and RDKit must not each start a thread per core as well
+    env = {**os.environ, "OPENMM_CPU_THREADS": "1", "OMP_NUM_THREADS": "1",
+           "OPENBLAS_NUM_THREADS": "1", "MKL_NUM_THREADS": "1"}  # fmt: skip
+    if ccd is not None:
+        env["GPI_CCD_DIR"] = str(ccd)
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, check=False, env=env)  # fmt: skip
+    except subprocess.TimeoutExpired:
+        return {"status": "timeout", "message": f"over {timeout} s", "seconds": timeout}
+    lines = [ln for ln in p.stdout.splitlines() if ln.startswith("{")]
+    if p.returncode == 0 and lines:
+        return json.loads(lines[-1])
+    err = [ln for ln in p.stderr.splitlines() if ln.strip()]
+    msg = err[-1] if err else f"exit {p.returncode}"
+    return {"status": "failed", "message": msg[:300], "seconds": round(time.monotonic() - t0, 1)}  # fmt: skip
+
+
+def run_batch(  # noqa: PLR0912, PLR0913, PLR0915
+    repo: Path | None,
+    out: Path,
+    *,
+    mode: str = "update",
+    ids: list[str] | None = None,
+    files: list[Path] | None = None,
+    jobs: int = 4,
+    timeout: int = 1800,
+    tcarp_filter: bool = True,
+    skip_done: bool = False,
+    prune: bool = False,
+    extra: list[str] | None = None,
+    log=print,
+) -> dict:
+    """Run the batch; returns counts per status. ``jobs`` entries run at the
+    same time, each in its own process; 0 means one per CPU minus one."""
+    if jobs <= 0:
+        jobs = max(1, (os.cpu_count() or 2) - 1)
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "logs").mkdir(exist_ok=True)
+    manifest = read_manifest(out)
+    stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    counts: dict[str, int] = {}
+
+    # ---- what to process and what to remove
+    obsolete: list[str] = []
+    targets: list[tuple[str, Path | None]] = []
+    if files:
+        targets = [(f.name.split(".")[0].lower(), f) for f in files]
+    else:
+        assert repo is not None
+        if mode == "update":
+            codes = read_codes(repo / "added.pdb") + read_codes(repo / "modified.pdb")
+            obsolete = read_codes(repo / "obsolete.pdb")
+        elif mode == "all":
+            codes = sorted(tcarp_codes(repo))
+            obsolete = read_codes(repo / "obsolete.pdb")
+        elif mode == "ids":
+            codes = [c for i in ids or [] if (c := normalise(i))]
+        else:
+            raise ValueError(f"unknown mode {mode}")
+        codes = list(dict.fromkeys(codes))
+        if tcarp_filter and mode != "all":
+            have = tcarp_codes(repo)
+            codes = [c for c in codes if c in have]
+        targets = [(c, mmcif_path(repo, c)) for c in codes if c not in set(obsolete)]
+        if prune and mode == "all":
+            keep = {pid_of(c) for c in codes}
+            obsolete += [p[-4:] for p in manifest if p not in keep]
+
+    for code in dict.fromkeys(obsolete):
+        pid = pid_of(code)
+        if remove_entry(out, pid) or pid in manifest:
+            manifest.pop(pid, None)
+            counts["removed"] = counts.get("removed", 0) + 1
+            log(f"{pid}\tremoved")
+
+    if skip_done:
+        targets = [
+            (c, p)
+            for c, p in targets
+            if not (
+                (row := manifest.get(pid_of(c)))
+                and row.get("status") in DONE
+                and row.get("message", "").startswith(f"gpi-rdf {__version__}")
+            )
+        ]
+    # TCarpRDF's split CCD (mmcif/cc/{X}/{CODE}.cif): no downloads from RCSB
+    ccd = repo / "mmcif" / "cc" if repo and (repo / "mmcif" / "cc").is_dir() else None
+    log(f"{len(targets)} entries to process with {jobs} jobs (timeout {timeout} s)")
+
+    # ---- run
+    run_log = out / "logs" / f"run-{stamp}.tsv"
+    with run_log.open("w", newline="") as fh:
+        w = csv.DictWriter(fh, MANIFEST_FIELDS, delimiter="\t", extrasaction="ignore")
+        w.writeheader()
+
+        def record(code: str, row: dict) -> None:
+            row.setdefault("pid", pid_of(code))
+            row.setdefault("updated", dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat())  # fmt: skip
+            if row["status"] in DONE:
+                row["message"] = f"gpi-rdf {__version__}"
+            w.writerow(row)
+            fh.flush()
+            counts[row["status"]] = counts.get(row["status"], 0) + 1
+            if row["status"] in DONE or row["pid"] not in manifest:
+                manifest[row["pid"]] = row
+            else:  # keep the last good output; note the failure
+                manifest[row["pid"]] = {**manifest[row["pid"]], "status": row["status"],
+                                        "message": row.get("message", ""), "updated": row["updated"]}  # fmt: skip
+            log(f"{row['pid']}\t{row['status']}\t{row.get('interactions', '')}\t{row.get('seconds', '')}s\t{row.get('message', '')}")  # fmt: skip
+
+        missing = [(c, p) for c, p in targets if p is None]
+        for c, _ in missing:
+            record(c, {"status": "no-mmcif", "message": "mmCIF file not found"})
+        with ThreadPoolExecutor(max_workers=jobs) as pool:
+            futures = {
+                pool.submit(_run_one, p, out, timeout, extra or [], ccd): c
+                for c, p in targets
+                if p is not None
+            }
+            for n, fut in enumerate(as_completed(futures), 1):
+                record(futures[fut], fut.result())
+                if n % 50 == 0:
+                    write_manifest(out, manifest)
+    write_manifest(out, manifest)
+    log(f"done: {json.dumps(counts, sort_keys=True)}  log: {run_log}")
+    return counts
