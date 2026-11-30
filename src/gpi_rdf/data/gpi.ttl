@@ -1,0 +1,147 @@
+@prefix gpi:       <http://glyconavi.org/ontology/gpi#> .
+@prefix glyconavi: <http://glyconavi.org/ontology/pdb#> .
+@prefix sio:       <http://semanticscience.org/resource/> .
+@prefix obo:       <http://purl.obolibrary.org/obo/> .
+@prefix prov:      <http://www.w3.org/ns/prov#> .
+@prefix foaf:      <http://xmlns.com/foaf/0.1/> .
+@prefix skos:      <http://www.w3.org/2004/02/skos/core#> .
+@prefix owl:       <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs:      <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd:       <http://www.w3.org/2001/XMLSchema#> .
+@prefix dcterms:   <http://purl.org/dc/terms/> .
+
+# Glycan-Protein Interaction (GPI) vocabulary -- DRAFT 0.2 for review.
+# A separate module next to the GlycoNAVI PDB/TCarp ontology (glyconavi:);
+# existing ontologies are reused for participation, measurement values and
+# units (SIO, UO), provenance (PROV-O, PAV) and depictions (FOAF); interaction
+# types are local classes aligned with SIO / VariO / NCIT / PDBx by skos.
+
+<http://glyconavi.org/ontology/gpi>
+    a owl:Ontology ;
+    owl:versionIRI <http://glyconavi.org/ontology/gpi/0.2.0> ;
+    owl:versionInfo "0.2.0-draft" ;
+    dcterms:title "GlycoNAVI glycan-protein interaction (GPI) ontology"@en ;
+    dcterms:created "2026-11-30"^^xsd:date ;
+    dcterms:license <http://creativecommons.org/publicdomain/zero/1.0/> ;
+    rdfs:comment "Typed, geometry-based non-covalent glycan-protein interactions computed from PDB structures for every glycan copy, model and alternate conformer."@en .
+
+# ================================================================= classes
+gpi:GlycanEntity a owl:Class ;
+    rdfs:label "glycan entity"@en ;
+    rdfs:comment "A saccharide entity of a PDB entry (branched or non-polymer), the primary key for glycans. Carries its WURCS and residue-level interaction summaries."@en .
+
+gpi:InteractionProfile a owl:Class ;
+    rdfs:subClassOf prov:Entity ;
+    rdfs:label "interaction profile"@en ;
+    rdfs:comment "Interactions of one glycan copy (entity + label_asym_id) in one model and one alternate conformer."@en .
+
+gpi:NoncovalentInteraction a owl:Class ;
+    rdfs:label "glycan-protein non-covalent interaction"@en ;
+    skos:definition "A non-covalent interaction between atoms of a glycan residue and atoms of a protein residue (or a metal ion), classified by geometric criteria of the software recorded in the profile provenance."@en ;
+    skos:closeMatch obo:VariO_0282 ;
+    skos:broadMatch sio:SIO_010005 ;
+    skos:relatedMatch glyconavi:Interaction .
+
+gpi:CHPiInteraction a owl:Class ; rdfs:subClassOf gpi:NoncovalentInteraction ;
+    rdfs:label "CH-pi interaction"@en ;
+    skos:definition "Aliphatic C-H of the glycan pointing to the face of an aromatic ring: C...centroid <= 4.5 A, C-H...centroid >= 120 deg, ring normal offset <= 40 deg (Hudson et al. 2015, doi:10.1021/jacs.5b08424)."@en .
+gpi:HydrogenBond a owl:Class ; rdfs:subClassOf gpi:NoncovalentInteraction ;
+    rdfs:label "hydrogen bond"@en ;
+    skos:closeMatch sio:SIO_010033 , obo:VariO_0283 , obo:NCIT_C73473 ;
+    skos:notation "hydrog" .
+gpi:SaltBridge a owl:Class ; rdfs:subClassOf gpi:NoncovalentInteraction ;
+    rdfs:label "salt bridge"@en ;
+    skos:closeMatch obo:VariO_0286 ; skos:broadMatch sio:SIO_010496 , obo:NCIT_C73475 ;
+    skos:notation "saltbr" .
+gpi:HydrophobicContact a owl:Class ; rdfs:subClassOf gpi:NoncovalentInteraction ;
+    rdfs:label "hydrophobic contact"@en ; skos:closeMatch obo:VariO_0285 .
+gpi:PiStacking a owl:Class ; rdfs:subClassOf gpi:NoncovalentInteraction ; rdfs:label "pi stacking"@en .
+gpi:FaceToFacePiStacking a owl:Class ; rdfs:subClassOf gpi:PiStacking ; rdfs:label "face-to-face pi stacking"@en .
+gpi:EdgeToFacePiStacking a owl:Class ; rdfs:subClassOf gpi:PiStacking ; rdfs:label "edge-to-face pi stacking"@en .
+gpi:CationPiInteraction a owl:Class ; rdfs:subClassOf gpi:NoncovalentInteraction ;
+    rdfs:label "cation-pi interaction"@en ; skos:closeMatch sio:SIO_010034 .
+gpi:HalogenBond a owl:Class ; rdfs:subClassOf gpi:NoncovalentInteraction ; rdfs:label "halogen bond"@en .
+gpi:VanDerWaalsContact a owl:Class ; rdfs:subClassOf gpi:NoncovalentInteraction ;
+    rdfs:label "van der Waals contact"@en ;
+    skos:closeMatch sio:SIO_010504 , obo:VariO_0287 , obo:NCIT_C73474 .
+gpi:MetalCoordination a owl:Class ; rdfs:subClassOf gpi:NoncovalentInteraction ;
+    rdfs:label "metal coordination"@en ; skos:notation "metalc" ;
+    rdfs:comment "Glycan atom chelating a metal ion of the structure (e.g. Ca2+ in C-type lectins)."@en .
+
+gpi:ResidueInteractionSummary a owl:Class ;
+    rdfs:label "residue-level interaction summary"@en ;
+    rdfs:comment "One interaction type between one glycan residue and one protein residue of a glycan copy, aggregated over models and alternate conformers, with counts and frequencies."@en ;
+    skos:broadMatch obo:NCIT_C18963 .
+
+gpi:InteractionFigure a owl:Class ; rdfs:subClassOf foaf:Image ; rdfs:label "interaction figure"@en .
+
+gpi:Role a owl:Class ; rdfs:subClassOf sio:SIO_000016 ; rdfs:label "role of the glycan in a directed interaction"@en .
+gpi:Donor    a gpi:Role ; rdfs:label "donor"@en .
+gpi:Acceptor a gpi:Role ; rdfs:label "acceptor"@en .
+gpi:Cation   a gpi:Role ; rdfs:label "cation"@en .
+gpi:Anion    a gpi:Role ; rdfs:label "anion"@en .
+gpi:CH       a gpi:Role ; rdfs:label "C-H group"@en .
+gpi:Ring     a gpi:Role ; rdfs:label "aromatic ring"@en .
+
+# measurement values: interaction sio:SIO_000216 (has measurement value) ->
+# value node with sio:SIO_000300 (has value) and sio:SIO_000221 (has unit)
+gpi:InteratomicDistance a owl:Class ; rdfs:subClassOf sio:SIO_000070 ; skos:broadMatch obo:NCIT_C25167 ;
+    rdfs:label "interaction distance"@en ; rdfs:comment "Main distance of the interaction type (e.g. C to ring centroid for CH-pi); unit angstrom (UO_0000019)."@en .
+gpi:HydrogenCentroidDistance a owl:Class ; rdfs:subClassOf sio:SIO_000070 ; skos:broadMatch obo:NCIT_C25167 ; rdfs:label "hydrogen to ring centroid distance"@en .
+gpi:CHCentroidAngle a owl:Class ; rdfs:subClassOf sio:SIO_000070 ; skos:broadMatch obo:NCIT_C67505 ; rdfs:label "C-H...centroid angle"@en .
+gpi:RingNormalAngle a owl:Class ; rdfs:subClassOf sio:SIO_000070 ; skos:broadMatch obo:NCIT_C67505 ; rdfs:label "ring normal offset angle"@en .
+gpi:RingPlaneAngle a owl:Class ; rdfs:subClassOf sio:SIO_000070 ; skos:broadMatch obo:NCIT_C67505 ; rdfs:label "angle between ring planes"@en .
+gpi:DHAAngle a owl:Class ; rdfs:subClassOf sio:SIO_000070 ; skos:broadMatch obo:NCIT_C67505 ; rdfs:label "donor-H...acceptor angle"@en .
+gpi:InteractionAngle a owl:Class ; rdfs:subClassOf sio:SIO_000070 ; skos:broadMatch obo:NCIT_C67505 ; rdfs:label "other interaction angle"@en .
+
+# ======================================================= object properties
+gpi:of_glycan_entity a owl:ObjectProperty ; rdfs:domain gpi:InteractionProfile ; rdfs:range gpi:GlycanEntity .
+gpi:has_interaction a owl:ObjectProperty ; rdfs:domain gpi:InteractionProfile ; rdfs:range gpi:NoncovalentInteraction .
+gpi:has_residue_interaction a owl:ObjectProperty ; rdfs:domain gpi:GlycanEntity ; rdfs:range gpi:ResidueInteractionSummary .
+gpi:has_instance a owl:ObjectProperty ; rdfs:domain gpi:ResidueInteractionSummary ; rdfs:range gpi:NoncovalentInteraction .
+gpi:has_entity a owl:ObjectProperty ; rdfs:domain gpi:GlycanEntity ;
+    rdfs:comment "wwPDB/RDF entity (https://rdf.wwpdb.org/pdb/{PDBID}/entity/{entity_id})."@en .
+gpi:about_entry a owl:ObjectProperty ;
+    rdfs:comment "GlycoNAVI TCarp entry (glyconavi:TCarpEntry, http://glycoinfo.org/pdb/{extended PDB ID})."@en .
+gpi:about_branch_entry a owl:ObjectProperty ; rdfs:domain gpi:GlycanEntity ;
+    rdfs:comment "GlycoNAVI TCarp branch entry (glyconavi:BranchEntry) of a branched entity."@en .
+gpi:glycan_atom a owl:ObjectProperty ; rdfs:subPropertyOf sio:SIO_000132 ; rdfs:domain gpi:NoncovalentInteraction ;
+    rdfs:comment "Glycan heavy atom taking part in the interaction (atom_site IRI as used by TCarp)."@en .
+gpi:protein_atom a owl:ObjectProperty ; rdfs:subPropertyOf sio:SIO_000132 ; rdfs:domain gpi:NoncovalentInteraction ;
+    rdfs:comment "Protein heavy atom (or metal ion) taking part in the interaction; all ring atoms for ring-based types."@en .
+gpi:glycan_role a owl:ObjectProperty ; rdfs:range gpi:Role .
+gpi:glycan_comp a owl:ObjectProperty ; rdfs:comment "Chemical component of the glycan residue (ccrdf:)."@en .
+gpi:protein_comp a owl:ObjectProperty ; rdfs:comment "Chemical component of the protein residue (ccrdf:)."@en .
+gpi:interaction_class a owl:ObjectProperty ; rdfs:domain gpi:ResidueInteractionSummary .
+
+# ========================================================= data properties
+gpi:prolif_type a owl:DatatypeProperty ; rdfs:range xsd:string ;
+    rdfs:comment "Name of the ProLIF interaction class (e.g. CHPi, CHPiRing, ImplicitHBDonor)."@en .
+gpi:entity_type a owl:DatatypeProperty ; rdfs:domain gpi:GlycanEntity ; rdfs:range xsd:string ;
+    rdfs:comment "_entity.type: branched or non-polymer."@en .
+gpi:wwpdb_wurcs a owl:DatatypeProperty ; rdfs:domain gpi:GlycanEntity ; rdfs:range xsd:string ;
+    rdfs:comment "WURCS from _pdbx_entity_branch_descriptor of the mmCIF file."@en .
+gpi:label_asym_id a owl:DatatypeProperty ; rdfs:range xsd:string .
+gpi:model_num a owl:DatatypeProperty ; rdfs:domain gpi:InteractionProfile ; rdfs:range xsd:integer .
+gpi:altloc a owl:DatatypeProperty ; rdfs:domain gpi:InteractionProfile ; rdfs:range xsd:string ;
+    rdfs:comment "label_alt_id of the conformer, or \"none\"."@en .
+gpi:glycan_auth_asym_id a owl:DatatypeProperty ; rdfs:range xsd:string .
+gpi:glycan_auth_seq_id a owl:DatatypeProperty ; rdfs:range xsd:string .
+gpi:protein_auth_asym_id a owl:DatatypeProperty ; rdfs:range xsd:string .
+gpi:protein_auth_seq_id a owl:DatatypeProperty ; rdfs:range xsd:string .
+gpi:protein_label_asym_id a owl:DatatypeProperty ; rdfs:range xsd:string .
+gpi:protein_label_seq_id a owl:DatatypeProperty ; rdfs:range xsd:string .
+gpi:model_count a owl:DatatypeProperty ; rdfs:domain gpi:ResidueInteractionSummary ; rdfs:range xsd:integer .
+gpi:total_models a owl:DatatypeProperty ; rdfs:domain gpi:ResidueInteractionSummary ; rdfs:range xsd:integer .
+gpi:model_frequency a owl:DatatypeProperty ; rdfs:domain gpi:ResidueInteractionSummary ; rdfs:range xsd:decimal ;
+    rdfs:comment "model_count / total_models (models in which the glycan copy is present)."@en .
+gpi:conformer_count a owl:DatatypeProperty ; rdfs:domain gpi:ResidueInteractionSummary ; rdfs:range xsd:integer .
+gpi:total_conformers a owl:DatatypeProperty ; rdfs:domain gpi:ResidueInteractionSummary ; rdfs:range xsd:integer .
+gpi:conformer_frequency a owl:DatatypeProperty ; rdfs:domain gpi:ResidueInteractionSummary ; rdfs:range xsd:decimal .
+gpi:min_distance a owl:DatatypeProperty ; rdfs:domain gpi:ResidueInteractionSummary ; rdfs:range xsd:decimal ;
+    rdfs:comment "Minimum interaction distance over instances (angstrom)."@en .
+gpi:mean_distance a owl:DatatypeProperty ; rdfs:domain gpi:ResidueInteractionSummary ; rdfs:range xsd:decimal ;
+    rdfs:comment "Mean interaction distance over instances (angstrom)."@en .
+gpi:parameters a owl:DatatypeProperty ; rdfs:domain prov:Activity ; rdfs:range xsd:string ;
+    rdfs:comment "JSON of the interaction types and parameters used."@en .
+gpi:mmcif_revision_date a owl:DatatypeProperty ; rdfs:domain prov:Activity ; rdfs:range xsd:date .

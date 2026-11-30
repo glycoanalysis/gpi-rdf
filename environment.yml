@@ -1,0 +1,24 @@
+# conda-forge packages of the Docker image (versions pinned in docker/conda-lock.txt
+# after each image build; update both together)
+name: base
+channels:
+  - conda-forge
+dependencies:
+  - python=3.12
+  - openmm
+  - pdbfixer
+  - rdkit
+  - mdanalysis
+  - gemmi
+  - pandas
+  - numpy
+  - scipy
+  - networkx
+  - tqdm
+  - multiprocess
+  - dill
+  - psutil
+  - rdflib>=7
+  - pyshacl
+  - ipython        # prolif LigNetwork (figures)
+  - pip

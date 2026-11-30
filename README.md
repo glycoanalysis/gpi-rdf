@@ -1,0 +1,98 @@
+# gpi-rdf
+
+Glycan–protein interactions of PDB entries as RDF (GPI) for
+[GlycoNAVI TCarp](https://glyconavi.org/TCarp/).
+
+For every glycan copy, model and alternate conformer of an entry, the
+glycan-enabled [ProLIF](https://github.com/glycoanalysis/ProLIF) fingerprint
+gives typed, geometry-based interactions: CH–π, hydrogen bonds, salt bridges,
+hydrophobic contacts, π stacking, cation–π, halogen bonds, van der Waals
+contacts and metal coordination. The result is written as Turtle that joins
+the TCarp graph (same extended PDB IDs and wwPDB/RDF atom IRIs), with 2D
+interaction diagrams, residue-level frequencies over models and conformers,
+provenance (PROV, PAV) and a SHACL check of every entry.
+
+- Vocabulary: `src/gpi_rdf/data/gpi.ttl` (`http://glyconavi.org/ontology/gpi#`, CC0)
+- Shapes: `src/gpi_rdf/data/gpi-shapes.ttl`
+- Data license: CC BY 4.0
+
+## Usage
+
+```bash
+docker run --rm -v /path/to/entry:/in:ro -v $PWD/out:/out ghcr.io/glycoanalysis/gpi-rdf:0.1.0 \
+    entry /in/1ax1.cif.gz --out /out
+```
+
+| command | what it does |
+|---|---|
+| `gpi-rdf entry FILE.cif[.gz] --out OUT` | one entry |
+| `gpi-rdf batch --repository REPO --out OUT [--mode update\|all\|ids] [--jobs N]` | entries of a TCarpRDF repository |
+| `gpi-rdf batch --files *.cif.gz --out OUT` | any mmCIF files |
+| `gpi-rdf pack --out OUT` | `gpi.tar.gz`, `dataset.ttl` (VoID/DCAT), `gpi.ttl` |
+| `gpi-rdf stats --out OUT` | counts and sizes |
+| `gpi-rdf validate FILE.ttl[.gz]...` | SHACL check |
+
+### Batch over the TCarpRDF repository
+
+`--repository` is TCarpRDF's `repository.path`:
+
+```
+mmcif/divided/{ax}/{1ax1}.cif.gz      mmCIF synchronised from PDBj
+mmcif/cc/{N}/{NAG}.cif                CCD split per component
+added.pdb modified.pdb obsolete.pdb   weekly lists
+out/turtle/{code}.ttl.gz              TCarp output (= entries with glycans)
+```
+
+- `--mode update` (default): entries in `added.pdb` and `modified.pdb` that
+  TCarp converted; entries in `obsolete.pdb` are removed from the output.
+- `--mode all`: every entry TCarp converted. `--skip-done` resumes an
+  interrupted run; `--prune` removes entries TCarp no longer has.
+- `--jobs N`: entries processed at the same time, each in its own process with a
+  time limit (`--timeout`, default 1800 s); `0` means one per CPU minus one.
+  A crash or a time-out is logged and the batch goes on.
+- No network is needed: nonstandard residues are read from `mmcif/cc`.
+
+Output:
+
+```
+OUT/turtle/{pdb_00001ax1}.ttl.gz   one gzipped Turtle file per entry
+OUT/figures/{pdb_00001ax1}/*.html  2D interaction diagrams
+OUT/invalid/                       graphs that failed SHACL (not published)
+OUT/manifest.tsv                   status, counts and sizes per entry
+OUT/logs/run-*.tsv                 one log per batch run
+```
+
+Statuses: `ok`, `no-interaction` (glycans but no contact with protein),
+`no-glycan`, `invalid` (SHACL), `failed`, `timeout`, `no-mmcif`. The batch exits
+with 1 when more than `--max-failure-rate` (0.2) of the entries fail.
+
+## Reproducibility
+
+- Protein hydrogens come from PDBFixer at pH 7 with a fixed random seed, so the
+  explicit hydrogen bonds are the same on every run.
+- The image pins ProLIF to a commit (`PROLIF_COMMIT` in the Dockerfile) and the
+  conda-forge builds in `docker/conda-lock-linux-64.txt`. The provenance of
+  every entry records the gpi-rdf version and the ProLIF commit.
+
+### Updating the image
+
+1. Change `environment.yml` (or `PROLIF_COMMIT`).
+2. Build once from `environment.yml` (`micromamba install -f environment.yml`
+   in place of the lock file), then export the lock:
+   `docker run --rm --entrypoint micromamba IMAGE env export -n base --explicit > docker/conda-lock-linux-64.txt`
+3. Bump `__version__` in `src/gpi_rdf/__init__.py`; a `v*` tag publishes
+   `ghcr.io/glycoanalysis/gpi-rdf:{version}`.
+
+## Development
+
+```bash
+pip install -e ".[test]"   # with openmm, pdbfixer and rdkit from conda-forge
+pytest
+```
+
+Deployment on the GlycoNAVI servers (a pipeline started after TCarpRDF, the
+Virtuoso loader) is kept in a separate, non-public project.
+
+## License
+
+Code: Apache-2.0. Data produced with it at GlycoNAVI: CC BY 4.0. Vocabulary: CC0.
