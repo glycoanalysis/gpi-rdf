@@ -253,3 +253,24 @@ def test_local_ccd(tmp_path, monkeypatch):
     mse = fixer._downloadCCDDefinition("mse")
     assert any(a.atomName == "SE" for a in mse.atoms)
     assert fixer._downloadCCDDefinition("XYZ") is None
+
+
+def test_protein_near_and_unminimized(tmp_path, monkeypatch):
+    """Only residues near the given coordinates are kept, and above
+    MAX_MINIMIZED_ATOMS the added heavy atoms are not minimised."""
+    from gpi_rdf import protein as P
+
+    _, _, ctext = next(conformers(text("1AX1")))
+    src = tmp_path / "1AX1.cif"
+    src.write_text(ctext)
+    whole, info = P.protein_with_h(src, tmp_path)
+    assert info["minimized"]
+    xyz = whole.GetConformer().GetPositions()
+    near, _ = P.protein_with_h(src, tmp_path, near=xyz[:1])
+    assert 0 < len(near.residues) < len(whole.residues)
+    far, _ = P.protein_with_h(src, tmp_path, near=xyz[:1] + 1000)
+    assert far is None
+    monkeypatch.setattr(P, "MAX_MINIMIZED_ATOMS", -1)
+    unmin, info = P.protein_with_h(src, tmp_path)
+    assert not info["minimized"]
+    assert unmin.GetNumAtoms() == whole.GetNumAtoms()

@@ -197,7 +197,6 @@ def convert_entry(  # noqa: PLR0912, PLR0915
         "attachment_contacts": "dropped",
         "protein_hydrogens": "PDBFixer pH 7.0",
     }
-    g.add((activity, GPI.parameters, Literal(json.dumps(params))))
     if rev:
         g.add((activity, GPI.mmcif_revision_date, Literal(rev, datatype=XSD.date)))
     g.add((SOFTWARE, RDF.type, PROV.SoftwareAgent))
@@ -257,6 +256,7 @@ def convert_entry(  # noqa: PLR0912, PLR0915
     )
     agg: dict = {}
     copies: dict = {}  # (eid, asym) -> set of (model, alt)
+    added, unminimized = 0, False  # PDBFixer heavy atoms (see protein.py)
     for model, alt, ctext in conformers(text, max_models):
         index = atom_site_index(ctext)
         try:
@@ -267,12 +267,19 @@ def convert_entry(  # noqa: PLR0912, PLR0915
         with tempfile.TemporaryDirectory(dir=workdir) as tmp:
             cif_path = Path(tmp) / f"{pid}_m{model}_{alt or 'none'}.cif"
             cif_path.write_text(ctext)
-            protein = protein_with_h(cif_path, Path(tmp))
+            protein, fixed = protein_with_h(
+                cif_path, Path(tmp), near=glycan.GetConformer().GetPositions()
+            )
+        added = max(added, fixed["added_heavy_atoms"])
+        unminimized = unminimized or not fixed["minimized"]
         fp = plf.Fingerprint(PROTEIN_INTERACTIONS, count=True)
-        ifp = drop_attached(
-            fp.generate(glycan, protein, metadata=True), attachments, protein
-        )
-        results = [(ifp, protein)]
+        results = []
+        ifp = {}
+        if protein is not None:  # None: no protein residue near the glycan
+            ifp = drop_attached(
+                fp.generate(glycan, protein, metadata=True), attachments, protein
+            )
+            results.append((ifp, protein))
         ions = ions_molecule(index)
         if ions is not None:
             ion_fp = plf.Fingerprint(ION_INTERACTIONS, count=True)
@@ -394,6 +401,10 @@ def convert_entry(  # noqa: PLR0912, PLR0915
                         a["conf"].add((model, alt))
                         a["d"].append(float(meta["distance"]))
                         a["inst"].append(node)
+
+    params["added_heavy_atoms"] = added
+    params["added_atoms_minimized"] = not unminimized
+    g.add((activity, GPI.parameters, Literal(json.dumps(params))))
 
     # residue-level summaries with frequencies over models / conformers
     for (eid, asym, name, gn, gch, gnum, pn, pch, pnum), a in sorted(
