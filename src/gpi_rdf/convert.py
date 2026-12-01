@@ -21,12 +21,13 @@ from decimal import Decimal
 from pathlib import Path
 
 import prolif as plf
-from prolif.io.glycan import _read_text, drop_attachment_interactions, read_glycan_cif
+from prolif.io.glycan import _read_text, read_glycan_cif
 from rdflib import RDF, RDFS, XSD, Graph, Literal, URIRef
 from rdkit import RDLogger
 
 from . import __version__
 from .cif import (
+    RESNUM_PROP,
     atom_key,
     atom_site_index,
     conformers,
@@ -124,6 +125,24 @@ MEASUREMENTS = {
     "angle": (GPI.InteractionAngle, DEGREE),
 }
 FIGURE_EXCLUDE = {"VdWContact", "CHPiRing", "HBDonor", "HBAcceptor"}
+
+
+def drop_attached(ifp: dict, attachments, protein: plf.Molecule) -> dict:
+    """Remove interactions between a glycan residue and the protein residue it
+    is covalently attached to (prolif.io.glycan.drop_attachment_interactions,
+    but with the atom_site residue number that prolif_safe may have changed)."""
+
+    def key(r) -> tuple[str, int, str]:
+        return (r.name, r.number, r.chain)
+
+    pairs = {(key(a.glycan_residue), key(a.protein_residue)) for a in attachments}
+    keep = {}
+    for (lres, pres), v in ifp.items():
+        atom = protein.residues[pres].GetAtomWithIdx(0)
+        num = atom.GetIntProp(RESNUM_PROP) if atom.HasProp(RESNUM_PROP) else pres.number
+        if (key(lres), (pres.name, num, pres.chain)) not in pairs:
+            keep[lres, pres] = v
+    return type(ifp)(keep)
 
 
 @dataclass
@@ -250,8 +269,8 @@ def convert_entry(  # noqa: PLR0912, PLR0915
             cif_path.write_text(ctext)
             protein = protein_with_h(cif_path, Path(tmp))
         fp = plf.Fingerprint(PROTEIN_INTERACTIONS, count=True)
-        ifp = drop_attachment_interactions(
-            fp.generate(glycan, protein, metadata=True), attachments
+        ifp = drop_attached(
+            fp.generate(glycan, protein, metadata=True), attachments, protein
         )
         results = [(ifp, protein)]
         ions = ions_molecule(index)
@@ -321,7 +340,17 @@ def convert_entry(  # noqa: PLR0912, PLR0915
                         result.interactions += 1
                         g.add((prof, GPI.has_interaction, node))
                         g.add((node, RDF.type, cls))
-                        g.add((node, RDFS.label, Literal(f"{slug} {lres.name} {lres.chain}{lres.number} {ls[0]['atom']} - {pres.name} {pres.chain}{pres.number}")))  # fmt: skip
+                        # chains and numbers from atom_site: ProLIF's residue IDs
+                        # may carry segment numbers made up by prolif_safe
+                        gch, gnum = (
+                            ls[0]["auth"][0],
+                            f"{ls[0]['auth'][1]}{ls[0]['icode']}",
+                        )
+                        pch, pnum = (
+                            ps[0]["auth"][0],
+                            f"{ps[0]['auth'][1]}{ps[0]['icode']}",
+                        )
+                        g.add((node, RDFS.label, Literal(f"{slug} {lres.name} {gch}{gnum} {ls[0]['atom']} - {pres.name} {pch}{pnum}")))  # fmt: skip
                         g.add((node, GPI.prolif_type, Literal(name)))
                         if role is not None:
                             g.add((node, GPI.glycan_role, role))
@@ -333,18 +362,34 @@ def convert_entry(  # noqa: PLR0912, PLR0915
                             if key in meta:
                                 measure(node, key, meta[key])
                         g.add((node, GPI.glycan_comp, CC[lres.name]))
-                        g.add((node, GPI.glycan_auth_asym_id, Literal(lres.chain)))
-                        g.add((node, GPI.glycan_auth_seq_id, Literal(str(lres.number))))
-                        g.add((node, GPI.protein_comp, CC[pres.name]))
-                        g.add((node, GPI.protein_auth_asym_id, Literal(pres.chain)))
+                        g.add((node, GPI.glycan_auth_asym_id, Literal(gch)))
                         g.add(
-                            (node, GPI.protein_auth_seq_id, Literal(str(pres.number)))
+                            (
+                                node,
+                                GPI.glycan_auth_seq_id,
+                                Literal(str(ls[0]["auth"][1])),
+                            )
                         )
+                        if ls[0]["icode"]:
+                            g.add((node, GPI.glycan_ins_code, Literal(ls[0]["icode"])))
+                        g.add((node, GPI.protein_comp, CC[pres.name]))
+                        g.add((node, GPI.protein_auth_asym_id, Literal(pch)))
+                        g.add(
+                            (
+                                node,
+                                GPI.protein_auth_seq_id,
+                                Literal(str(ps[0]["auth"][1])),
+                            )
+                        )
+                        if ps[0]["icode"]:
+                            g.add((node, GPI.protein_ins_code, Literal(ps[0]["icode"])))
                         g.add((node, GPI.protein_label_asym_id, Literal(ps[0]["label_asym_id"])))  # fmt: skip
                         g.add((node, GPI.protein_label_seq_id, Literal(ps[0]["label_seq_id"])))  # fmt: skip
-                        akey = (eid, asym, name, lres.name, lres.chain, lres.number, pres.name, pres.chain, pres.number)  # fmt: skip
+                        akey = (eid, asym, name, lres.name, gch, gnum, pres.name, pch, pnum)  # fmt: skip
                         a = agg.setdefault(akey, {"cls": cls, "role": role, "slug": slug,
                                                   "plabel": (ps[0]["label_asym_id"], ps[0]["label_seq_id"]),
+                                                  "gseq": (ls[0]["auth"][1], ls[0]["icode"]),
+                                                  "pseq": (ps[0]["auth"][1], ps[0]["icode"]),
                                                   "conf": set(), "d": [], "inst": []})  # fmt: skip
                         a["conf"].add((model, alt))
                         a["d"].append(float(meta["distance"]))
@@ -370,10 +415,14 @@ def convert_entry(  # noqa: PLR0912, PLR0915
         g.add((node, GPI.label_asym_id, Literal(asym)))
         g.add((node, GPI.glycan_comp, CC[gn]))
         g.add((node, GPI.glycan_auth_asym_id, Literal(gch)))
-        g.add((node, GPI.glycan_auth_seq_id, Literal(str(gnum))))
+        g.add((node, GPI.glycan_auth_seq_id, Literal(str(a["gseq"][0]))))
+        if a["gseq"][1]:
+            g.add((node, GPI.glycan_ins_code, Literal(a["gseq"][1])))
         g.add((node, GPI.protein_comp, CC[pn]))
         g.add((node, GPI.protein_auth_asym_id, Literal(pch)))
-        g.add((node, GPI.protein_auth_seq_id, Literal(str(pnum))))
+        g.add((node, GPI.protein_auth_seq_id, Literal(str(a["pseq"][0]))))
+        if a["pseq"][1]:
+            g.add((node, GPI.protein_ins_code, Literal(a["pseq"][1])))
         g.add((node, GPI.protein_label_asym_id, Literal(a["plabel"][0])))
         g.add((node, GPI.protein_label_seq_id, Literal(a["plabel"][1])))
         g.add((node, GPI.model_count, Literal(len(models))))

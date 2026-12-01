@@ -13,6 +13,8 @@ from openmm.app.internal.pdbx.reader.PdbxReader import PdbxReader
 from pdbfixer import PDBFixer
 from pdbfixer.pdbfixer import CCDResidueDefinition
 
+from .cif import label_to_auth_chains, prolif_safe
+
 CCD_ENV = "GPI_CCD_DIR"
 
 
@@ -72,4 +74,6 @@ def protein_with_h(
     bonds = [(b.atom1.index, b.atom2.index) for b in fixer.topology.bonds()]
     u = mda.Universe(str(out))
     u.add_TopologyAttr("bonds", bonds)
-    return plf.Molecule.from_mda(u.select_atoms("protein"))
+    mol = u.select_atoms("protein").convert_to.rdkit()
+    # PDBFixer keeps label_asym_id as the chain ID; rename to auth_asym_id
+    return plf.Molecule(prolif_safe(mol, label_to_auth_chains(src.read_text())))
