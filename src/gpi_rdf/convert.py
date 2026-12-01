@@ -32,8 +32,10 @@ from .cif import (
     atom_site_index,
     conformers,
     entity_info,
+    glycan_text,
     ions_molecule,
     pdb_ids,
+    polymer_text,
     revision_date,
 )
 from .namespaces import (
@@ -260,16 +262,20 @@ def convert_entry(  # noqa: PLR0912, PLR0915
     for model, alt, ctext in conformers(text, max_models):
         index = atom_site_index(ctext)
         try:
-            glycan, attachments = read_glycan_cif(ctext)
+            glycan, attachments = read_glycan_cif(glycan_text(ctext, entities))
         except ValueError:
             continue  # no saccharide in this conformer
         result.conformers += 1
-        with tempfile.TemporaryDirectory(dir=workdir) as tmp:
-            cif_path = Path(tmp) / f"{pid}_m{model}_{alt or 'none'}.cif"
-            cif_path.write_text(ctext)
-            protein, fixed = protein_with_h(
-                cif_path, Path(tmp), near=glycan.GetConformer().GetPositions()
-            )
+        ptext = polymer_text(ctext, entities)
+        if ptext is None:  # glycan-only entry
+            protein, fixed = None, {"added_heavy_atoms": 0, "minimized": True}
+        else:
+            with tempfile.TemporaryDirectory(dir=workdir) as tmp:
+                cif_path = Path(tmp) / f"{pid}_m{model}_{alt or 'none'}.cif"
+                cif_path.write_text(ptext)
+                protein, fixed = protein_with_h(
+                    cif_path, Path(tmp), near=glycan.GetConformer().GetPositions()
+                )
         added = max(added, fixed["added_heavy_atoms"])
         unminimized = unminimized or not fixed["minimized"]
         fp = plf.Fingerprint(PROTEIN_INTERACTIONS, count=True)

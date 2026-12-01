@@ -88,6 +88,8 @@ def protein_with_h(
     fixer = LocalCCDFixer(filename=str(src))
     fixer.ccd_dir = ccd_dir
     fixer.removeHeterogens(keepWater=False)
+    if fixer.topology.getNumAtoms() == 0:  # no polymer at all (glycan-only entry)
+        return None, {"added_heavy_atoms": 0, "minimized": True}
     fixer.findMissingResidues()
     fixer.missingResidues = {}
     fixer.findMissingAtoms()
