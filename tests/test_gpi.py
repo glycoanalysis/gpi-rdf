@@ -108,6 +108,50 @@ def test_validate_detects_broken(out_1ax1):
     assert not validate(g)[0]
 
 
+def _renamed_1ax1() -> str:
+    """1AX1 with the protein renamed as in many real entries: auth chain X
+    (label stays A), ALA24 numbered 23A after ALA23 (insertion code) and the
+    first residue numbered -3."""
+    lines = text("1AX1").split("\n")
+    first = None
+    for i, line in enumerate(lines):
+        tok = line.split()
+        if tok[:1] != ["ATOM"] or len(tok) != 21:
+            continue
+        first = first or tok[16]
+        if tok[16] == first:
+            tok[16] = "-3"
+        elif tok[16] == "24":
+            tok[16], tok[9] = "23", "A"
+        tok[18] = "X"
+        lines[i] = " ".join(tok)
+    return "\n".join(lines)
+
+
+@pytest.mark.slow
+def test_entry_chain_icode_negative(out_1ax1, tmp_path):
+    """Same interactions (atom_site ids) as 1AX1 when label != auth chain,
+    with insertion codes and with negative residue numbers."""
+    from gpi_rdf.entry import run_entry
+
+    out, _ = out_1ax1
+    src = tmp_path / "1AX1.cif"
+    src.write_text(_renamed_1ax1())
+    row = run_entry(src, tmp_path / "out", figures=False)
+    assert row["status"] == "ok", row
+
+    def interactions(p):
+        return {
+            s for s in load(p).subjects(GPI.prolif_type, None) if "/interaction/" in s
+        }
+
+    renamed = load(tmp_path / "out" / "turtle" / "pdb_00001ax1.ttl.gz")
+    assert interactions(tmp_path / "out" / "turtle" / "pdb_00001ax1.ttl.gz") == (
+        interactions(out / "turtle" / "pdb_00001ax1.ttl.gz")
+    )
+    assert {str(o) for o in renamed.objects(None, GPI.protein_auth_asym_id)} == {"X"}
+
+
 @pytest.mark.slow
 def test_entry_altlocs_and_models(tmp_path):
     from gpi_rdf.entry import run_entry
@@ -209,3 +253,24 @@ def test_local_ccd(tmp_path, monkeypatch):
     mse = fixer._downloadCCDDefinition("mse")
     assert any(a.atomName == "SE" for a in mse.atoms)
     assert fixer._downloadCCDDefinition("XYZ") is None
+
+
+def test_protein_near_and_unminimized(tmp_path, monkeypatch):
+    """Only residues near the given coordinates are kept, and above
+    MAX_MINIMIZED_ATOMS the added heavy atoms are not minimised."""
+    from gpi_rdf import protein as P
+
+    _, _, ctext = next(conformers(text("1AX1")))
+    src = tmp_path / "1AX1.cif"
+    src.write_text(ctext)
+    whole, info = P.protein_with_h(src, tmp_path)
+    assert info["minimized"]
+    xyz = whole.GetConformer().GetPositions()
+    near, _ = P.protein_with_h(src, tmp_path, near=xyz[:1])
+    assert 0 < len(near.residues) < len(whole.residues)
+    far, _ = P.protein_with_h(src, tmp_path, near=xyz[:1] + 1000)
+    assert far is None
+    monkeypatch.setattr(P, "MAX_MINIMIZED_ATOMS", -1)
+    unmin, info = P.protein_with_h(src, tmp_path)
+    assert not info["minimized"]
+    assert unmin.GetNumAtoms() == whole.GetNumAtoms()

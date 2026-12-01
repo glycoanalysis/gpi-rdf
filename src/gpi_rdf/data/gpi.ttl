@@ -129,6 +129,10 @@ gpi:glycan_auth_asym_id a owl:DatatypeProperty ; rdfs:range xsd:string .
 gpi:glycan_auth_seq_id a owl:DatatypeProperty ; rdfs:range xsd:string .
 gpi:protein_auth_asym_id a owl:DatatypeProperty ; rdfs:range xsd:string .
 gpi:protein_auth_seq_id a owl:DatatypeProperty ; rdfs:range xsd:string .
+gpi:glycan_ins_code a owl:DatatypeProperty ; rdfs:range xsd:string ;
+    rdfs:comment "pdbx_PDB_ins_code of the glycan residue; only present when the residue has one."@en .
+gpi:protein_ins_code a owl:DatatypeProperty ; rdfs:range xsd:string ;
+    rdfs:comment "pdbx_PDB_ins_code of the protein residue (e.g. Kabat 82A); only present when the residue has one."@en .
 gpi:protein_label_asym_id a owl:DatatypeProperty ; rdfs:range xsd:string .
 gpi:protein_label_seq_id a owl:DatatypeProperty ; rdfs:range xsd:string .
 gpi:model_count a owl:DatatypeProperty ; rdfs:domain gpi:ResidueInteractionSummary ; rdfs:range xsd:integer .
