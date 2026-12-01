@@ -7,7 +7,15 @@ import pytest
 from rdflib import Graph, Literal, URIRef
 
 from gpi_rdf.batch import mmcif_path, normalise, read_codes, run_batch, tcarp_codes
-from gpi_rdf.cif import conformers, entity_info, pdb_ids
+from gpi_rdf.cif import (
+    conformers,
+    entity_info,
+    glycan_text,
+    label_to_auth_chains,
+    pdb_ids,
+    polymer_text,
+    prolif_safe,
+)
 from gpi_rdf.namespaces import CCBY, DCTERMS, GPI, VOID
 from gpi_rdf.output import read_manifest
 
@@ -53,6 +61,149 @@ def test_entity_info_wurcs():
     info = entity_info(text("1AX1"))
     assert info["2"]["type"] == "branched"
     assert info["2"]["wurcs"].startswith("WURCS=2.0/")
+
+
+def test_entity_info_single_row():
+    """A category with one row is written without loop_ (glycan-only 1AGA)."""
+    info = entity_info(text("1AGA"))
+    assert list(info) == ["1"]
+    assert info["1"]["type"] == "branched"
+    assert info["1"]["wurcs"].startswith("WURCS=2.0/")
+
+
+def _without_atom(src: str, comp: str, atom: str) -> str:
+    """mmCIF text without the first atom_site row of comp/atom."""
+    lines = src.splitlines()
+    for i, line in enumerate(lines):
+        tok = line.split()
+        if line.startswith("HETATM") and tok[5] == comp and tok[3] == atom:
+            del lines[i]
+            break
+    return "\n".join(lines) + "\n"
+
+
+def test_glycan_text_polymer_and_fragment():
+    from prolif.exceptions import FragmentedResidueError
+    from prolif.io.glycan import read_glycan_cif
+
+    src = text("1AX1")
+    entities = entity_info(src)
+    # saccharides of a polymer entity (e.g. an abasic ribose in RNA) are not glycans
+    as_polymer = {e: {**v, "type": "polymer"} for e, v in entities.items()}
+    with pytest.raises(ValueError, match="glycan"):
+        read_glycan_cif(glycan_text(src, as_polymer))
+    # a ring carbon missing from the model leaves O4 apart from the residue
+    broken = _without_atom(src, "NAG", "C4")
+    with pytest.raises(FragmentedResidueError):
+        read_glycan_cif(broken)
+    glycan, _ = read_glycan_cif(glycan_text(broken, entities))
+    full, _ = read_glycan_cif(src)
+    assert glycan.GetNumHeavyAtoms() == full.GetNumHeavyAtoms() - 2
+
+
+_SITE_COLS = (
+    "group_PDB id type_symbol label_atom_id label_alt_id label_comp_id "
+    "label_asym_id label_entity_id label_seq_id pdbx_PDB_ins_code Cartn_x Cartn_y "
+    "Cartn_z occupancy B_iso_or_equiv auth_seq_id auth_comp_id auth_asym_id "
+    "auth_atom_id pdbx_PDB_model_num"
+).split()
+
+
+def _site(rows: list[tuple]) -> str:
+    """Minimal mmCIF text; each row is (group, element, atom, alt, comp, label
+    chain, entity, auth number, auth chain, x, y, z)."""
+    out = ["data_TEST", "loop_", *(f"_atom_site.{c}" for c in _SITE_COLS)]
+    for n, (grp, el, atom, alt, comp, lch, ent, num, ach, x, y, z) in enumerate(rows):
+        seq = num if grp == "ATOM" else "."
+        out.append(
+            f"{grp} {n + 1} {el} {atom} {alt} {comp} {lch} {ent} {seq} ? "
+            f"{x:.3f} {y:.3f} {z:.3f} 1.00 20.00 {num} {comp} {ach} {atom} 1"
+        )
+    return "\n".join([*out, "#"]) + "\n"
+
+
+def _site_atoms(text: str) -> list[tuple[str, str, str]]:
+    """(comp, auth number, atom) of the atom_site rows."""
+    return [
+        (t[5], t[15], t[3])
+        for t in (line.split() for line in text.splitlines())
+        if t[:1] in (["ATOM"], ["HETATM"])
+    ]
+
+
+def test_glycan_text_bond_rule_and_lone_atom():
+    """Bonds as prolif.io.glycan makes them (covalent radii + 0.45 A: 1.87 A for
+    C-O, not 2 A), and a residue reduced to one atom is left out."""
+    ents = {"2": {"type": "branched"}, "3": {"type": "non-polymer"}}
+    src = _site(
+        [
+            ("HETATM", "C", "C1", ".", "GLC", "B", "2", 1, "A", 0.0, 0, 0),
+            ("HETATM", "C", "C2", ".", "GLC", "B", "2", 1, "A", 1.5, 0, 0),
+            ("HETATM", "O", "O2", ".", "GLC", "B", "2", 1, "A", 3.45, 0, 0),  # 1.95 A
+            ("HETATM", "O", "O4", ".", "GCU", "C", "3", 2, "A", 9.0, 0, 0),  # alone
+        ]
+    )
+    kept = _site_atoms(glycan_text(src, ents))
+    assert kept == [("GLC", "1", "C1"), ("GLC", "1", "C2")]
+
+
+def test_conformers_atom_fallback_and_overlap():
+    """Only O1 has a B position: the B conformer keeps the A atoms of the rest
+    (1U0F). FUL 115 (altloc A) and FUC 1115 (altloc B) at the same place: each
+    conformer keeps one of them (1OXC)."""
+    rows = [
+        ("HETATM", "C", "C1", "A", "G6P", "C", "2", 900, "A", 0.0, 0, 0),
+        ("HETATM", "C", "C2", "A", "G6P", "C", "2", 900, "A", 1.5, 0, 0),
+        ("HETATM", "O", "O1", "A", "G6P", "C", "2", 900, "A", 0.0, 1.4, 0),
+        ("HETATM", "O", "O1", "B", "G6P", "C", "2", 900, "A", 0.0, -1.4, 0),
+        ("HETATM", "C", "C1", "A", "FUL", "P", "4", 115, "D", 9.0, 0, 0),
+        ("HETATM", "C", "C2", "A", "FUL", "P", "4", 115, "D", 10.5, 0, 0),
+        ("HETATM", "C", "C1", "B", "FUC", "R", "4", 1115, "D", 9.0, 0, 0),
+        ("HETATM", "C", "C2", "B", "FUC", "R", "4", 1115, "D", 10.5, 0, 0),
+    ]
+    confs = {alt: _site_atoms(t) for _, alt, t in conformers(_site(rows))}
+    assert confs["A"] == [
+        ("G6P", "900", "C1"), ("G6P", "900", "C2"), ("G6P", "900", "O1"),
+        ("FUL", "115", "C1"), ("FUL", "115", "C2"),
+    ]  # fmt: skip
+    assert confs["B"] == [
+        ("G6P", "900", "C1"), ("G6P", "900", "C2"), ("G6P", "900", "O1"),
+        ("FUC", "1115", "C1"), ("FUC", "1115", "C2"),
+    ]  # fmt: skip
+    b_o1 = [ln for ln in next(t for _, a, t in conformers(_site(rows)) if a == "B")
+            .splitlines() if " O1 " in ln]  # fmt: skip
+    assert len(b_o1) == 1
+    assert "-1.400" in b_o1[0]
+
+
+def test_polymer_text_and_chain_names():
+    """PDBFixer gets the polymer atoms only (OpenMM would rename the ligand HSD
+    of 1UH3 to HIS and keep it), and chains are renamed label -> auth only when
+    OpenMM names them by label_asym_id (the column with more distinct values)."""
+    ents = {"1": {"type": "polymer"}, "2": {"type": "branched"},
+            "3": {"type": "non-polymer"}}  # fmt: skip
+    protein = ("ATOM", "C", "CA", ".", "ALA", "A", "1", 5, "X", 0.0, 0, 0)
+    sugar = ("HETATM", "C", "C1", ".", "NAG", "B", "2", 1, "X", 5.0, 0, 0)
+    ligand = ("HETATM", "C", "C1", ".", "HSD", "C", "3", 810, "X", 9.0, 0, 0)
+    src = _site([protein, sugar, ligand])
+    only = polymer_text(src, ents)
+    assert _site_atoms(only) == [("ALA", "5", "CA")]
+    assert polymer_text(_site([sugar, ligand]), ents) is None
+    assert label_to_auth_chains(only) == {}  # one label, one auth: OpenMM uses X
+    assert label_to_auth_chains(src) == {"A": "X", "B": "X", "C": "X"}
+
+
+def test_prolif_safe_removes_stereo():
+    """Stereo atoms of double bonds are indices of the whole molecule, which
+    SplitMolByPDBResidues does not renumber (crash in 1DQB)."""
+    from rdkit import Chem
+
+    mol = Chem.MolFromSmiles("C/C=C/C")
+    Chem.AssignStereochemistry(mol, force=True)
+    assert any(b.GetStereo() != Chem.BondStereo.STEREONONE for b in mol.GetBonds())
+    prolif_safe(mol)
+    assert all(b.GetStereo() == Chem.BondStereo.STEREONONE for b in mol.GetBonds())
+    assert all(len(b.GetStereoAtoms()) == 0 for b in mol.GetBonds())
 
 
 # --------------------------------------------------------------- one entry
@@ -150,6 +301,15 @@ def test_entry_chain_icode_negative(out_1ax1, tmp_path):
         interactions(out / "turtle" / "pdb_00001ax1.ttl.gz")
     )
     assert {str(o) for o in renamed.objects(None, GPI.protein_auth_asym_id)} == {"X"}
+
+
+@pytest.mark.slow
+def test_entry_glycan_only(tmp_path):
+    """No protein at all (1AO4): nothing to compute, no error."""
+    from gpi_rdf.entry import run_entry
+
+    row = run_entry(DATA / "1AO4.cif.gz", tmp_path / "out", figures=False)
+    assert row["status"] == "no-interaction", row
 
 
 @pytest.mark.slow
