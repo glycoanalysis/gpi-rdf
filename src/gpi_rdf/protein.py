@@ -7,13 +7,26 @@ import random
 from pathlib import Path
 
 import MDAnalysis as mda
+import numpy as np
 import prolif as plf
+from MDAnalysis.lib.distances import capped_distance
 from openmm.app import PDBFile, PDBxFile
 from openmm.app.internal.pdbx.reader.PdbxReader import PdbxReader
 from pdbfixer import PDBFixer
 from pdbfixer.pdbfixer import CCDResidueDefinition
 
+from .cif import label_to_auth_chains, prolif_safe
+
 CCD_ENV = "GPI_CCD_DIR"
+# PDBFixer minimises added heavy atoms against every atom of the structure; with
+# thousands of them (cryo-EM models without side chains) that takes hours. Above
+# this many, the atoms keep the template positions overlaid on the residue.
+MAX_MINIMIZED_ATOMS = 500
+# Only protein residues with an atom this close (in Angstrom) to the glycan are
+# handed to ProLIF. The longest ProLIF distance used is 6.5 A (pi stacking), so
+# the cut ends of the selection (more than 10 A away) cannot take part; on large
+# cryo-EM structures the RDKit conversion of the whole protein takes an hour.
+NEAR_CUTOFF = 12.0
 
 
 class LocalCCDFixer(PDBFixer):
@@ -23,6 +36,8 @@ class LocalCCDFixer(PDBFixer):
     files.rcsb.org. Without a directory it behaves like PDBFixer."""
 
     ccd_dir: Path | None = None
+    added_heavy_atoms: int = 0
+    minimized: bool = True
 
     def _downloadCCDDefinition(self, residueName):  # noqa: N802 (PDBFixer API)
         if self.ccd_dir is None:
@@ -37,10 +52,22 @@ class LocalCCDFixer(PDBFixer):
             self._ccdCache[name] = definition
         return self._ccdCache[name]
 
+    def addMissingAtoms(self, seed=None):  # noqa: N802 (PDBFixer API)
+        self.added_heavy_atoms = sum(len(v) for v in self.missingAtoms.values()) + sum(
+            len(v) for v in self.missingTerminals.values()
+        )
+        self.minimized = self.added_heavy_atoms <= MAX_MINIMIZED_ATOMS
+        if self.minimized:
+            return super().addMissingAtoms(seed)
+        # the last step of PDBFixer.addMissingAtoms, without the minimisation
+        topology, positions, _, _ = self._addAtomsToTopology(False, False)
+        self.topology, self.positions = topology, positions
+        return None
+
 
 def protein_with_h(
-    src: Path, workdir: Path, ccd_dir: Path | None = None
-) -> plf.Molecule:
+    src: Path, workdir: Path, ccd_dir: Path | None = None, near=None
+) -> tuple[plf.Molecule | None, dict]:
     """Protein of an uncompressed PDB/mmCIF file with hydrogens added.
 
     The PDBFixer topology bonds are handed to MDAnalysis so that no bond has to
@@ -48,6 +75,10 @@ def protein_with_h(
     that do not fit the PDB format are written as mmCIF (read through gemmi).
     ``ccd_dir`` (default: $GPI_CCD_DIR) holds local CCD files; without it,
     definitions of nonstandard residues are downloaded from RCSB.
+    ``near`` (N x 3 coordinates, e.g. of the glycan) keeps only the residues
+    within NEAR_CUTOFF of them (the molecule is None when no residue is that
+    close). Also returns what PDBFixer did: ``added_heavy_atoms`` and whether
+    they were ``minimized``.
     """
     if ccd_dir is None and os.environ.get(CCD_ENV):
         ccd_dir = Path(os.environ[CCD_ENV])
@@ -72,4 +103,18 @@ def protein_with_h(
     bonds = [(b.atom1.index, b.atom2.index) for b in fixer.topology.bonds()]
     u = mda.Universe(str(out))
     u.add_TopologyAttr("bonds", bonds)
-    return plf.Molecule.from_mda(u.select_atoms("protein"))
+    sel = u.select_atoms("protein")
+    if near is not None:
+        pairs = capped_distance(
+            np.asarray(near, dtype=np.float32), sel.positions, NEAR_CUTOFF, box=None,
+            return_distances=False,
+        )  # fmt: skip
+        sel = (
+            sel[np.unique(pairs[:, 1])].residues.atoms & sel if len(pairs) else sel[[]]
+        )
+    info = {"added_heavy_atoms": fixer.added_heavy_atoms, "minimized": fixer.minimized}
+    if sel.n_atoms == 0:
+        return None, info
+    mol = sel.convert_to.rdkit()
+    # PDBFixer keeps label_asym_id as the chain ID; rename to auth_asym_id
+    return plf.Molecule(prolif_safe(mol, label_to_auth_chains(src.read_text()))), info

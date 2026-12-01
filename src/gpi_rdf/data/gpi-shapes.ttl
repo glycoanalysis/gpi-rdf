@@ -58,6 +58,8 @@ gpish:Interaction a sh:NodeShape ; sh:targetClass gpi:NoncovalentInteraction ;
   sh:property [ sh:path gpi:protein_comp ; sh:minCount 1 ; sh:maxCount 1 ; sh:pattern "^https://rdf\\.wwpdb\\.org/cc/" ] ;
   sh:property [ sh:path gpi:glycan_auth_seq_id ; sh:minCount 1 ; sh:maxCount 1 ; sh:pattern "^-?[0-9]+$" ] ;
   sh:property [ sh:path gpi:protein_auth_seq_id ; sh:minCount 1 ; sh:maxCount 1 ; sh:pattern "^-?[0-9]+$" ] ;
+  sh:property [ sh:path gpi:glycan_ins_code ; sh:maxCount 1 ; sh:pattern "^[A-Za-z0-9]+$" ] ;
+  sh:property [ sh:path gpi:protein_ins_code ; sh:maxCount 1 ; sh:pattern "^[A-Za-z0-9]+$" ] ;
   sh:property [ sh:path sio:SIO_000216 ; sh:minCount 1 ; sh:node gpish:Measurement ] ;
   sh:property [ sh:path sio:SIO_000216 ; sh:qualifiedValueShape [ sh:class gpi:InteratomicDistance ] ;
                 sh:qualifiedMinCount 1 ; sh:qualifiedMaxCount 1 ; sh:message "exactly one interaction distance" ] .

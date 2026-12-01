@@ -27,7 +27,7 @@ LABEL org.opencontainers.image.source="https://github.com/glycoanalysis/gpi-rdf"
       org.opencontainers.image.description="Glycan-protein interactions of PDB entries as RDF (GPI)" \
       org.opencontainers.image.licenses="Apache-2.0"
 
-ENV PYTHONDONTWRITEBYTECODE=1 MPLBACKEND=Agg \
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 MPLBACKEND=Agg \
     GPI_PROLIF_VERSION=glycoanalysis/ProLIF@${PROLIF_COMMIT}
 WORKDIR /tmp
 ENTRYPOINT ["/usr/local/bin/_entrypoint.sh", "gpi-rdf"]

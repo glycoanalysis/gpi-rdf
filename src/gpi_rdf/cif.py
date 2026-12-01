@@ -130,6 +130,7 @@ def atom_site_index(text: str) -> dict:
                 "group": r[c["group_PDB"]],
                 "xyz": tuple(float(r[c[f"Cartn_{x}"]]) for x in "xyz"),
                 "auth": (r[c["auth_asym_id"]], int(r[c["auth_seq_id"]])),
+                "icode": "" if icode in _MISSING else icode,
             },
         )
     return index
@@ -191,15 +192,70 @@ def ions_molecule(index: dict) -> plf.Molecule | None:
     mol.AddConformer(conf)
     m = mol.GetMol()
     Chem.SanitizeMol(m)
-    return plf.Molecule.from_rdkit(m)
+    return plf.Molecule.from_rdkit(prolif_safe(m))
+
+
+RESNUM_PROP = "gpi_resnum"
+
+
+def label_to_auth_chains(text: str) -> dict[str, str]:
+    """label_asym_id -> auth_asym_id of the atom_site records.
+
+    OpenMM (PDBFixer) names chains by label_asym_id, whereas the atom_site
+    index and the glycan are keyed by auth_asym_id."""
+    cols, rows = _cif_loop(text, "_atom_site")
+    c = {k: i for i, k in enumerate(cols)}
+    return {r[c["label_asym_id"]]: r[c["auth_asym_id"]] for r in rows}
+
+
+def prolif_safe(mol: Chem.Mol, chains: dict[str, str] | None = None) -> Chem.Mol:
+    """Make the residue info of ``mol`` usable by ProLIF, in place.
+
+    * chain IDs are renamed through ``chains`` (label -> auth);
+    * ProLIF identifies a residue by name, number, segment and chain, not by
+      insertion code, so residues with an insertion code (e.g. Kabat 82, 82A,
+      82B of an antibody) get a segment number of their own;
+    * ProLIF stores residue numbers as uint32, so negative numbers are made
+      positive, also with a segment number of their own.
+
+    The atom_site residue number is kept in the ``gpi_resnum`` atom property
+    and the insertion code in the residue info, so :func:`atom_key` still
+    finds the atom_site record."""
+    segments: dict[tuple[int, str, bool], int] = {}
+    for atom in mol.GetAtoms():
+        info = atom.GetPDBResidueInfo()
+        if info is None:
+            continue
+        changed = False
+        if chains and (auth := chains.get(info.GetChainId().strip())) is not None:
+            if auth != info.GetChainId().strip():
+                info.SetChainId(auth)
+                changed = True
+        num, icode = info.GetResidueNumber(), info.GetInsertionCode().strip()
+        if num < 0 or icode:
+            atom.SetIntProp(RESNUM_PROP, num)
+            key = (info.GetSegmentNumber(), icode, num < 0)
+            seg = segments.setdefault(key, 1000 + len(segments))
+            info.SetResidueNumber(abs(num))
+            info.SetSegmentNumber(seg)
+            changed = True
+        if changed:
+            atom.SetMonomerInfo(info)
+    return mol
 
 
 def atom_key(mol: Chem.Mol, idx: int) -> tuple[str, int, str, str]:
     """Key of an RDKit atom in the atom_site index."""
-    info = mol.GetAtomWithIdx(idx).GetPDBResidueInfo()
+    atom = mol.GetAtomWithIdx(idx)
+    info = atom.GetPDBResidueInfo()
+    num = (
+        atom.GetIntProp(RESNUM_PROP)
+        if atom.HasProp(RESNUM_PROP)
+        else info.GetResidueNumber()
+    )
     return (
         info.GetChainId().strip(),
-        info.GetResidueNumber(),
+        num,
         info.GetInsertionCode().strip(),
         info.GetName().strip(),
     )
