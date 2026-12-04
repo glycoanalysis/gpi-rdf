@@ -4,7 +4,7 @@ import tarfile
 from pathlib import Path
 
 import pytest
-from rdflib import Graph, Literal, URIRef
+from rdflib import RDF, Graph, Literal, URIRef
 
 from gpi_rdf.batch import mmcif_path, normalise, read_codes, run_batch, tcarp_codes
 from gpi_rdf.cif import (
@@ -16,7 +16,7 @@ from gpi_rdf.cif import (
     polymer_text,
     prolif_safe,
 )
-from gpi_rdf.namespaces import CCBY, DCTERMS, GPI, VOID
+from gpi_rdf.namespaces import CCBY, DCTERMS, FOAF, GPI, VOID
 from gpi_rdf.output import read_manifest
 
 DATA = Path(__file__).parent / "data"
@@ -227,8 +227,19 @@ def test_entry_1ax1(out_1ax1):
             URIRef("http://glycoinfo.org/pdb/pdb_00001ax1/branch_entry/2")) in g  # fmt: skip
     assert (ent, DCTERMS.license, CCBY) in g
     assert {str(o) for o in g.objects(None, GPI.prolif_type)} >= {"CHPi", "VdWContact"}
+    # one diagram per glycan chain, named after its label_asym_id, and the
+    # profile of a chain is depicted by its own diagram
     figs = list((out / "figures" / "pdb_00001ax1").glob("*.html"))
-    assert len(figs) == row["figures"] == 1
+    assert len(figs) == row["figures"] == 2
+    assert {f.name for f in figs} == {
+        "pdb_00001ax1_model1_altnone_B.html",
+        "pdb_00001ax1_model1_altnone_C.html",
+    }
+    depictions = set(g.objects(None, FOAF.depiction))
+    assert len(depictions) == 2
+    for prof in g.subjects(RDF.type, GPI.InteractionProfile):
+        asym = str(g.value(prof, GPI.label_asym_id))
+        assert str(g.value(prof, FOAF.depiction)).endswith(f"_{asym}.html")
 
 
 @pytest.mark.slow
@@ -477,3 +488,24 @@ def test_topology_elements_maps_hydrogen_isotopes():
         ]
     )
     assert topology_elements(topology) == ["C", "H", "H", ""]
+
+
+def test_figures_are_served_without_a_cdn(tmp_path):
+    """The diagrams must not send the reader to unpkg.com: the two vis-network
+    files are copied in beside them and the URLs point at that copy."""
+    from gpi_rdf.figures import CDN_FILES, install, localise
+
+    js, css = CDN_FILES
+    html = f'<script src="{js}"></script><link href="{css}">'
+    out = localise(html)
+    assert "unpkg.com" not in out
+    assert "../vis/vis-network.min.js" in out
+    assert "../vis/vis-network.min.css" in out
+
+    figures = tmp_path / "figures"
+    (figures / "pdb_00001ax1").mkdir(parents=True)
+    install(figures)
+    for name in CDN_FILES.values():
+        served = figures / "vis" / name
+        assert served.is_file() and served.stat().st_size > 1000
+    install(figures)  # idempotent
