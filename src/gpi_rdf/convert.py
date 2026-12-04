@@ -21,6 +21,7 @@ from decimal import Decimal
 from pathlib import Path
 
 import prolif as plf
+from prolif.exceptions import FragmentedResidueError
 from prolif.io.glycan import _read_text, read_glycan_cif
 from rdflib import RDF, RDFS, XSD, Graph, Literal, URIRef
 from rdkit import RDLogger
@@ -55,6 +56,11 @@ from .protein import protein_with_h
 
 RDLogger.DisableLog("rdApp.*")
 warnings.filterwarnings("ignore")
+# A residue whose atoms are not all connected (an alternate conformer split over
+# two Residue objects, a break in the deposited model) made ProLIF raise and
+# took the whole entry with it. Warn instead: the rest of the entry is sound,
+# and the interactions of the fragment that is kept are still the deposited ones.
+FragmentedResidueError.on_error = "warn"
 
 ANGSTROM, DEGREE = OBO.UO_0000019, OBO.UO_0000185
 SOFTWARE = URIRef("https://github.com/glycoanalysis/gpi-rdf")
