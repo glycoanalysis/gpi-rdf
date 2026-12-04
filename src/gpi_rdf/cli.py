@@ -66,7 +66,7 @@ def main(argv: list[str] | None = None) -> int:  # noqa: PLR0911
         default=4,
         help="entries processed at the same time (0: CPUs - 1)",
     )
-    b.add_argument("--timeout", type=int, default=1800, help="seconds per entry")
+    b.add_argument("--timeout", type=int, default=3600, help="seconds per entry")
     b.add_argument("--no-tcarp-filter", action="store_true",
                    help="do not restrict to entries with TCarp output")  # fmt: skip
     b.add_argument("--skip-done", action="store_true",
