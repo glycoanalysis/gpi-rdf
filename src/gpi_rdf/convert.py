@@ -24,7 +24,7 @@ import prolif as plf
 from prolif.exceptions import FragmentedResidueError
 from prolif.io.glycan import _read_text, read_glycan_cif
 from rdflib import RDF, RDFS, XSD, Graph, Literal, URIRef
-from rdkit import RDLogger
+from rdkit import Chem, RDLogger
 
 from . import __version__
 from .cif import (
@@ -133,6 +133,20 @@ MEASUREMENTS = {
     "angle": (GPI.InteractionAngle, DEGREE),
 }
 FIGURE_EXCLUDE = {"VdWContact", "CHPiRing", "HBDonor", "HBAcceptor"}
+# One diagram per glycan chain (connected component), not one per conformer.
+# The 2D layout (RDKit GenerateDepictionMatching3DStructure) costs far more than
+# linearly in the size of the molecule: the whole glycan of 21NR (19,988 atoms,
+# 964 residues) and 21NS (14,751, 783) did not lay out in 1800 s, although their
+# interactions take 15 s and 7 s. Both are many separate chains -- 52 and 27 --
+# and the largest single chain is 979 atoms (47 residues), the size of an
+# ordinary entry (the largest glycan in a sample of 60 was 904 atoms). Drawing
+# each chain on its own is also what the reader wants, and it matches the
+# InteractionProfile, which is already per (entity, asym chain).
+#
+# A single chain that is still enormous (a long polysaccharide) would bring the
+# cost back, so this remains as a backstop: over this many atoms a chain keeps
+# its interactions and gets no diagram.
+MAX_FIGURE_ATOMS = 2000
 
 
 def drop_attached(ifp: dict, attachments, protein: plf.Molecule) -> dict:
@@ -164,10 +178,54 @@ class EntryResult:
     conformers: int = 0
     revision_date: str | None = None
     figures: list[str] = field(default_factory=list)
+    figures_skipped: int = 0  # conformers whose glycan is over MAX_FIGURE_ATOMS
 
     @property
     def empty(self) -> bool:
         return self.interactions == 0
+
+
+def chain_figures(glycan: plf.Molecule, fig_ifp: dict, index: dict):
+    """Yield (chain atom indices, chain molecule, that chain's interactions).
+
+    The glycan of an entry is every branched entity of the conformer in one
+    molecule; its connected components are the individual glycan chains. The
+    diagram of a chain has to be drawn from a molecule holding only that chain,
+    because the layout cost is what makes a whole large glycan impossible, and
+    ProLIF numbers the diagram's nodes by the atom index of the molecule it is
+    given -- so the ligand atom indices of the interactions are renumbered to
+    the chain. Chains with no interaction to draw are left out.
+    """
+    fragments = Chem.GetMolFrags(glycan)
+    mols = Chem.GetMolFrags(glycan, asMols=True, sanitizeFrags=False)
+    for atoms, mol in zip(fragments, mols, strict=True):
+        renumber = {old: new for new, old in enumerate(atoms)}
+        chain_ifp: dict = {}
+        for residues, interactions in fig_ifp.items():
+            kept = {}
+            for name, hits in interactions.items():
+                here = [
+                    {**meta, "parent_indices": {**meta["parent_indices"],
+                                                "ligand": tuple(renumber[i] for i in meta["parent_indices"]["ligand"])}}  # fmt: skip
+                    for meta in hits
+                    if all(i in renumber for i in meta["parent_indices"]["ligand"])
+                ]
+                if here:
+                    kept[name] = here
+            if kept:
+                chain_ifp[residues] = kept
+        if chain_ifp:
+            yield atoms, mol, chain_ifp
+
+
+def chain_of(glycan: plf.Molecule, atoms, index: dict):
+    """(entity_id, label_asym_id) of a glycan chain, from the first of its atoms
+    that is in the deposited model (None for a chain of added atoms only)."""
+    for i in atoms:
+        info = index.get(atom_key(glycan, i))
+        if info:
+            return info["entity_id"], info["label_asym_id"]
+    return None
 
 
 def convert_entry(  # noqa: PLR0912, PLR0915
@@ -301,25 +359,33 @@ def convert_entry(  # noqa: PLR0912, PLR0915
             if info:
                 copies.setdefault((info["entity_id"], info["label_asym_id"]), set()).add((model, alt))  # fmt: skip
 
-        fig = None
+        figs: dict = {}  # (entity_id, label_asym_id) -> figure of that chain
         if figures:
             fig_ifp = {
                 k: {n: h for n, h in v.items() if n not in FIGURE_EXCLUDE}
                 for k, v in ifp.items()
             }
             fig_ifp = {k: v for k, v in fig_ifp.items() if v}
-            if fig_ifp:
-                fp.ifp = {0: fig_ifp}
-                fname = f"{pid}_model{model}_alt{alt or 'none'}.html"
-                fp.plot_lignetwork(glycan, kind="frame", frame=0).save(
-                    str(figdir / fname)
-                )
+            for atoms, chain, chain_ifp in chain_figures(glycan, fig_ifp, index):
+                key = chain_of(glycan, atoms, index)
+                if key is None or key in figs:
+                    continue  # added atoms only, or a chain already drawn
+                if chain.GetNumAtoms() > MAX_FIGURE_ATOMS:
+                    result.figures_skipped += 1
+                    continue
+                eid, asym = key
+                fp.ifp = {0: chain_ifp}
+                fname = f"{pid}_model{model}_alt{alt or 'none'}_{asym}.html"
+                fp.plot_lignetwork(
+                    plf.Molecule(chain), kind="frame", frame=0
+                ).save(str(figdir / fname))
                 result.figures.append(fname)
                 fig = URIRef(f"{figure_base}/{pid}/{fname}")
+                figs[key] = fig
                 g.add((fig, RDF.type, GPI.InteractionFigure))
                 g.add((fig, DCTERMS["format"], Literal("text/html")))
                 g.add((fig, DCTERMS.license, CCBY))
-                g.add((fig, RDFS.label, Literal(f"{pid} model {model} altloc {alt or 'none'}: 2D interaction diagram")))  # fmt: skip
+                g.add((fig, RDFS.label, Literal(f"{pid} entity {eid} asym {asym} model {model} altloc {alt or 'none'}: 2D interaction diagram")))  # fmt: skip
 
         profiles: dict = {}
         for res_ifp, prot_mol in results:
@@ -348,8 +414,8 @@ def convert_entry(  # noqa: PLR0912, PLR0915
                             g.add((prof, GPI.altloc, Literal(alt or "none")))
                             g.add((prof, PROV.wasGeneratedBy, activity))
                             g.add((prof, DCTERMS.license, CCBY))
-                            if fig is not None:
-                                g.add((prof, FOAF.depiction, fig))
+                            if (chain_fig := figs.get((eid, asym))) is not None:
+                                g.add((prof, FOAF.depiction, chain_fig))
                         prof = profiles[eid, asym]
                         lid = ",".join(sorted((s["id"] for s in ls), key=int))
                         pids = ",".join(sorted((s["id"] for s in ps), key=int))
