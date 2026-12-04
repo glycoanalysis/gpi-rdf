@@ -31,7 +31,7 @@ version = { attr = "gpi_rdf.__version__" }
 where = ["src"]
 
 [tool.setuptools.package-data]
-"gpi_rdf.data" = ["*.ttl"]
+"gpi_rdf.data" = ["*.ttl", "vis/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

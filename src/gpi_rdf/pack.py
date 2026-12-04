@@ -11,6 +11,7 @@ from pathlib import Path
 from rdflib import RDF, XSD, Graph, Literal, URIRef
 
 from . import __version__
+from .figures import install as install_vis
 from .namespaces import CCBY, DCAT, DCTERMS, GPI, PAV, PROV, VOID
 from .output import read_manifest
 
@@ -81,6 +82,8 @@ def pack(out: Path, public_base: str = DEFAULT_PUBLIC_BASE) -> Path:
     """Write OUT/gpi.ttl, OUT/dataset.ttl and OUT/gpi.tar.gz (all Turtle, the
     vocabulary, the dataset description and the manifest)."""
     (out / "gpi.ttl").write_text(files("gpi_rdf.data").joinpath("gpi.ttl").read_text())
+    if (out / "figures").is_dir():  # also when pack runs without a batch
+        install_vis(out / "figures")
     dataset_graph(out, public_base).serialize(out / "dataset.ttl", format="turtle")
     tar = out / "gpi.tar.gz"
     tmp = out / ".gpi.tar.gz.tmp"

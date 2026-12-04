@@ -39,6 +39,7 @@ from .cif import (
     polymer_text,
     revision_date,
 )
+from .figures import localise_file
 from .namespaces import (
     CC,
     CCBY,
@@ -379,6 +380,7 @@ def convert_entry(  # noqa: PLR0912, PLR0915
                 fp.plot_lignetwork(
                     plf.Molecule(chain), kind="frame", frame=0
                 ).save(str(figdir / fname))
+                localise_file(figdir / fname)  # vis-network from beside it
                 result.figures.append(fname)
                 fig = URIRef(f"{figure_base}/{pid}/{fname}")
                 figs[key] = fig

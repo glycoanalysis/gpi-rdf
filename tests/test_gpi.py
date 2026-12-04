@@ -488,3 +488,23 @@ def test_topology_elements_maps_hydrogen_isotopes():
         ]
     )
     assert topology_elements(topology) == ["C", "H", "H", ""]
+
+
+def test_figures_are_served_without_a_cdn(tmp_path):
+    """The diagrams must not send the reader to unpkg.com: the two vis-network
+    files are copied in beside them and the URLs point at that copy."""
+    from gpi_rdf.figures import CDN_FILES, install, localise
+
+    html = '<script src="%s"></script><link href="%s">' % tuple(CDN_FILES)
+    out = localise(html)
+    assert "unpkg.com" not in out
+    assert '../vis/vis-network.min.js' in out
+    assert '../vis/vis-network.min.css' in out
+
+    figures = tmp_path / "figures"
+    (figures / "pdb_00001ax1").mkdir(parents=True)
+    install(figures)
+    for name in CDN_FILES.values():
+        served = figures / "vis" / name
+        assert served.is_file() and served.stat().st_size > 1000
+    install(figures)  # idempotent

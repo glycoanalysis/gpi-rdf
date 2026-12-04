@@ -23,6 +23,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 from . import __version__
+from .figures import install as install_vis
 from .output import MANIFEST_FIELDS, read_manifest, remove_entry, write_manifest
 
 _CODE = re.compile(r"^(?:pdb_0000)?([0-9][0-9a-z]{3})$")
@@ -190,6 +191,7 @@ def run_batch(  # noqa: PLR0912, PLR0913, PLR0915
     log(f"{len(targets)} entries to process with {jobs} jobs (timeout {timeout} s)")
 
     # ---- run
+    install_vis(out / "figures")
     run_log = out / "logs" / f"run-{stamp}.tsv"
     with run_log.open("w", newline="") as fh:
         w = csv.DictWriter(fh, MANIFEST_FIELDS, delimiter="\t", extrasaction="ignore")
