@@ -4,7 +4,11 @@
 #       batch --repository /repository --out /out --mode update --jobs 0
 FROM mambaorg/micromamba:2.0.5
 
-ARG PROLIF_COMMIT=d8b1cbddd46aa6795d36aea81c6a188442fdfa25
+# glycoanalysis/ProLIF#12: a residue may interact with itself, so the
+# intramolecular interactions of a glycan are reachable through
+# Fingerprint(ignore=...) instead of raising out of RDKit on a zero
+# length vector. Atom pairs closer than 3 bonds are filtered out.
+ARG PROLIF_COMMIT=20264c8b699d07c9e7313c5f419bf2f3abb1aabb
 
 # exact conda-forge builds (docker/conda-lock-linux-64.txt, exported from an image
 # built from environment.yml; see README "Updating the image")
