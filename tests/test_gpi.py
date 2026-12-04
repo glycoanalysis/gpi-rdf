@@ -434,3 +434,46 @@ def test_protein_near_and_unminimized(tmp_path, monkeypatch):
     unmin, info = P.protein_with_h(src, tmp_path)
     assert not info["minimized"]
     assert unmin.GetNumAtoms() == whole.GetNumAtoms()
+
+
+def test_error_message_keeps_the_boost_detail():
+    """RDKit and OpenMM print the useful part after the exception line; the
+    message must not be the bare last line (which was always "BOOST:")."""
+    from gpi_rdf.batch import error_message
+
+    stderr = (
+        "Traceback (most recent call last):\n"
+        '  File "/opt/conda/lib/python3.12/site-packages/gpi_rdf/entry.py", line 47\n'
+        "    res = convert_entry(\n"
+        "RuntimeError: Post-condition Violation\n"
+        "\tElement '' not found\n"
+        "\tViolation occurred on line 95 in file Code/GraphMol/PeriodicTable.h\n"
+        "\tRDKIT: 2026.09.3\n"
+        "\tBOOST: \n"
+    )
+    msg = error_message(stderr)
+    assert msg.startswith("RuntimeError: Post-condition Violation")
+    assert "Element '' not found" in msg
+    assert len(error_message(stderr, limit=20)) == 20
+    # no exception line: the tail, not a single line that is only a warning
+    warned = "doing things\nsome.py:52: DeprecationWarning: moved\n  warnings.warn(w)\n"
+    assert "DeprecationWarning" in error_message(warned)
+    assert error_message("   \n\n") == ""
+
+
+def test_topology_elements_maps_hydrogen_isotopes():
+    """A neutron structure deposits deuterium; RDKit has no element D, so the
+    elements handed to MDAnalysis must call it hydrogen."""
+    from types import SimpleNamespace
+
+    from gpi_rdf.protein import topology_elements
+
+    topology = SimpleNamespace(
+        atoms=lambda: [
+            SimpleNamespace(element=SimpleNamespace(symbol="C")),
+            SimpleNamespace(element=SimpleNamespace(symbol="D")),
+            SimpleNamespace(element=SimpleNamespace(symbol="T")),
+            SimpleNamespace(element=None),
+        ]
+    )
+    assert topology_elements(topology) == ["C", "H", "H", ""]

@@ -65,6 +65,25 @@ class LocalCCDFixer(PDBFixer):
         return None
 
 
+# Hydrogen isotopes as the hydrogen they are. A neutron structure deposits its
+# hydrogens as deuterium; MDAnalysis' PDB parser does not know the element and
+# leaves it blank, and RDKit rejects both the blank and "D" ("Element not
+# found"), which failed the whole entry.
+ISOTOPES_OF_H = {"D": "H", "T": "H"}
+
+
+def topology_elements(topology) -> list[str]:
+    """Element symbols of an OpenMM topology, for MDAnalysis.
+
+    PDBFixer knows the element of every atom it writes, so take them from there
+    instead of letting the PDB parser guess them back out of the file.
+    """
+    return [
+        ISOTOPES_OF_H.get(a.element.symbol, a.element.symbol) if a.element else ""
+        for a in topology.atoms()
+    ]
+
+
 def protein_with_h(
     src: Path, workdir: Path, ccd_dir: Path | None = None, near=None
 ) -> tuple[plf.Molecule | None, dict]:
@@ -105,6 +124,7 @@ def protein_with_h(
     bonds = [(b.atom1.index, b.atom2.index) for b in fixer.topology.bonds()]
     u = mda.Universe(str(out))
     u.add_TopologyAttr("bonds", bonds)
+    u.add_TopologyAttr("elements", topology_elements(fixer.topology))
     sel = u.select_atoms("protein")
     if near is not None:
         pairs = capped_distance(

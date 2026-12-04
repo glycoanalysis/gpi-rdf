@@ -70,6 +70,31 @@ def pid_of(code: str) -> str:
     return f"pdb_0000{code}"
 
 
+# The first word of the line that names the exception. RDKit and OpenMM raise
+# through Boost and print the useful part ("Element 'D' not found") on the lines
+# AFTER it, ending in "RDKIT:" and "BOOST:"; taking the last line alone left
+# every such failure recorded as a bare "BOOST:".
+_EXCEPTION_LINE = re.compile(r"^[A-Za-z_][\w.]*(?:Error|Exception|Violation)\b")
+
+
+def error_message(stderr: str, limit: int = 300) -> str:
+    """The informative part of a failed entry's standard error.
+
+    From the last line that names an exception to the end, so that the detail
+    lines of a Boost or OpenMM error are kept; without such a line, the last few
+    lines, which beat a single line that is often only a warning.
+    """
+    lines = [ln.strip() for ln in stderr.splitlines() if ln.strip()]
+    if not lines:
+        return ""
+    start = next(
+        (i for i in range(len(lines) - 1, -1, -1) if _EXCEPTION_LINE.match(lines[i])),
+        None,
+    )
+    picked = lines[start:] if start is not None else lines[-3:]
+    return " ".join(picked)[:limit]
+
+
 def _run_one(
     cif: Path, out: Path, timeout: int, extra: list[str], ccd: Path | None = None
 ) -> dict:
@@ -88,9 +113,8 @@ def _run_one(
     lines = [ln for ln in p.stdout.splitlines() if ln.startswith("{")]
     if p.returncode == 0 and lines:
         return json.loads(lines[-1])
-    err = [ln for ln in p.stderr.splitlines() if ln.strip()]
-    msg = err[-1] if err else f"exit {p.returncode}"
-    return {"status": "failed", "message": msg[:300], "seconds": round(time.monotonic() - t0, 1)}  # fmt: skip
+    msg = error_message(p.stderr) or f"exit {p.returncode}"
+    return {"status": "failed", "message": msg, "seconds": round(time.monotonic() - t0, 1)}  # fmt: skip
 
 
 def run_batch(  # noqa: PLR0912, PLR0913, PLR0915
