@@ -48,7 +48,7 @@ out/turtle/{code}.ttl.gz              TCarp output (= entries with glycans)
 - `--mode all`: every entry TCarp converted. `--skip-done` resumes an
   interrupted run; `--prune` removes entries TCarp no longer has.
 - `--jobs N`: entries processed at the same time, each in its own process with a
-  time limit (`--timeout`, default 1800 s); `0` means one per CPU minus one.
+  time limit (`--timeout`, default 3600 s); `0` means one per CPU minus one.
   A crash or a time-out is logged and the batch goes on.
 - No network is needed: nonstandard residues are read from `mmcif/cc`.
 

@@ -125,7 +125,12 @@ def run_batch(  # noqa: PLR0912, PLR0913, PLR0915
     ids: list[str] | None = None,
     files: list[Path] | None = None,
     jobs: int = 4,
-    timeout: int = 1800,
+    # Measured on the entries that hit the old 1800 s: without their figures
+    # 3KDN takes 1472 s and 5L1B 1284 s, so 1800 left nothing in hand -- an
+    # entry a little larger, or a slower day on the host, and a structure that
+    # does convert is thrown away instead. Raising it is paid for only by the
+    # entries that fail anyway, one process of the pool each.
+    timeout: int = 3600,
     tcarp_filter: bool = True,
     skip_done: bool = False,
     prune: bool = False,
