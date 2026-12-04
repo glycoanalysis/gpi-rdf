@@ -34,6 +34,8 @@ def run_entry(
     max_models: int | None = None,
     check: bool = True,
     figures: bool = True,
+    glycan_glycan: bool = True,
+    glycan_contacts: bool = False,
 ) -> dict:
     """Convert one mmCIF file and place the result under ``out``.
 
@@ -51,6 +53,8 @@ def run_entry(
             max_models=max_models,
             prolif_version=prolif_version(),
             figures=figures,
+            glycan_glycan=glycan_glycan,
+            glycan_contacts=glycan_contacts,
         )
         row = {
             "pid": res.pid,

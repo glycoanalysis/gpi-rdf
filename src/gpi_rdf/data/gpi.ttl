@@ -10,20 +10,29 @@
 @prefix xsd:       <http://www.w3.org/2001/XMLSchema#> .
 @prefix dcterms:   <http://purl.org/dc/terms/> .
 
-# Glycan-Protein Interaction (GPI) vocabulary -- DRAFT 0.2 for review.
+# Glycan Interaction (GPI) vocabulary -- DRAFT 0.3 for review.
 # A separate module next to the GlycoNAVI PDB/TCarp ontology (glyconavi:);
 # existing ontologies are reused for participation, measurement values and
 # units (SIO, UO), provenance (PROV-O, PAV) and depictions (FOAF); interaction
 # types are local classes aligned with SIO / VariO / NCIT / PDBx by skos.
+#
+# An interaction is typed on two independent axes, and carries one class from
+# each: what the atoms do (gpi:NoncovalentInteraction and its subclasses) and
+# what the two partners are (gpi:InteractionContext and its subclasses). A
+# hydrogen bond is the same geometry whether the acceptor is a protein carbonyl
+# or the ring oxygen of the next sugar, so the two are not multiplied into one
+# hierarchy. Both are rdf:type: nothing about an interaction is left to be
+# inferred from which predicate happens to be present.
 
 <http://glyconavi.org/ontology/gpi>
     a owl:Ontology ;
-    owl:versionIRI <http://glyconavi.org/ontology/gpi/0.2.0> ;
-    owl:versionInfo "0.2.0-draft" ;
-    dcterms:title "GlycoNAVI glycan-protein interaction (GPI) ontology"@en ;
+    owl:versionIRI <http://glyconavi.org/ontology/gpi/0.3.0> ;
+    owl:versionInfo "0.3.0-draft" ;
+    dcterms:title "GlycoNAVI glycan interaction (GPI) ontology"@en ;
     dcterms:created "2026-11-30"^^xsd:date ;
+    dcterms:modified "2026-12-04"^^xsd:date ;
     dcterms:license <http://creativecommons.org/publicdomain/zero/1.0/> ;
-    rdfs:comment "Typed, geometry-based non-covalent glycan-protein interactions computed from PDB structures for every glycan copy, model and alternate conformer."@en .
+    rdfs:comment "Typed, geometry-based non-covalent interactions of glycans in PDB structures -- with protein residues, with metal ions and with other saccharide residues -- computed for every glycan copy, model and alternate conformer."@en .
 
 # ================================================================= classes
 gpi:GlycanEntity a owl:Class ;
@@ -35,12 +44,16 @@ gpi:InteractionProfile a owl:Class ;
     rdfs:label "interaction profile"@en ;
     rdfs:comment "Interactions of one glycan copy (entity + label_asym_id) in one model and one alternate conformer."@en .
 
-gpi:NoncovalentInteraction a owl:Class ;
-    rdfs:label "glycan-protein non-covalent interaction"@en ;
-    skos:definition "A non-covalent interaction between atoms of a glycan residue and atoms of a protein residue (or a metal ion), classified by geometric criteria of the software recorded in the profile provenance."@en ;
+gpi:Interaction a owl:Class ;
+    rdfs:label "interaction"@en ;
+    skos:definition "An interaction of a glycan residue with another part of the structure. Its subclasses say how the atoms interact; the subclasses of gpi:InteractionContext say what the other part is, and an instance carries one class of each."@en ;
+    skos:relatedMatch sio:SIO_010013 , glyconavi:Interaction .
+
+gpi:NoncovalentInteraction a owl:Class ; rdfs:subClassOf gpi:Interaction ;
+    rdfs:label "non-covalent interaction"@en ;
+    skos:definition "A non-covalent interaction between atoms of a glycan residue and atoms of a protein residue, a metal ion or another saccharide residue, classified by geometric criteria of the software recorded in the profile provenance. The covalent bonds of the structure are not interactions of this kind and are not recorded."@en ;
     skos:closeMatch obo:VariO_0282 ;
-    skos:broadMatch sio:SIO_010005 ;
-    skos:relatedMatch glyconavi:Interaction .
+    skos:broadMatch sio:SIO_010005 .
 
 gpi:CHPiInteraction a owl:Class ; rdfs:subClassOf gpi:NoncovalentInteraction ;
     rdfs:label "CH-pi interaction"@en ;
@@ -67,6 +80,43 @@ gpi:VanDerWaalsContact a owl:Class ; rdfs:subClassOf gpi:NoncovalentInteraction 
 gpi:MetalCoordination a owl:Class ; rdfs:subClassOf gpi:NoncovalentInteraction ;
     rdfs:label "metal coordination"@en ; skos:notation "metalc" ;
     rdfs:comment "Glycan atom chelating a metal ion of the structure (e.g. Ca2+ in C-type lectins)."@en .
+
+# ------------------------------------------------- what the partners are
+# The second axis. Every interaction and every summary carries exactly one of
+# the leaves below beside its type class. The leaves are disjoint by
+# construction: an atom is in a protein residue, a metal ion or a saccharide
+# residue, and two residues are the same one, two of one chain or two of two.
+gpi:InteractionContext a owl:Class ;
+    rdfs:label "interaction context"@en ;
+    skos:definition "What the two partners of an interaction are. Abstract: an interaction is an instance of one of the leaves, never of this class."@en .
+
+gpi:GlycanProteinInteraction a owl:Class ; rdfs:subClassOf gpi:InteractionContext ;
+    rdfs:label "glycan-protein interaction"@en ;
+    skos:definition "Between a saccharide residue and an amino-acid residue."@en .
+
+gpi:GlycanMetalInteraction a owl:Class ; rdfs:subClassOf gpi:InteractionContext ;
+    rdfs:label "glycan-metal interaction"@en ;
+    skos:definition "Between a saccharide residue and a metal ion of the structure, such as the calcium of a C-type lectin."@en .
+
+gpi:GlycanGlycanInteraction a owl:Class ; rdfs:subClassOf gpi:InteractionContext ;
+    rdfs:label "glycan-glycan interaction"@en ;
+    skos:definition "Between two saccharide residues, or inside one. These hold a glycan in its conformation."@en .
+
+gpi:IntraResidueInteraction a owl:Class ; rdfs:subClassOf gpi:GlycanGlycanInteraction ;
+    rdfs:label "intra-residue interaction"@en ;
+    skos:definition "Inside one saccharide residue, between atoms at least three bonds apart -- the first separation a hydrogen bond can span, such as O3-C3-C4-O4 around a pyranose ring. Closer atoms are the covalent structure, not an interaction with it."@en .
+
+gpi:IntraChainInteraction a owl:Class ; rdfs:subClassOf gpi:GlycanGlycanInteraction ;
+    rdfs:label "intra-chain interaction"@en ;
+    skos:definition "Between two saccharide residues of one glycan chain (one label_asym_id)."@en .
+
+gpi:AdjacentResidueInteraction a owl:Class ; rdfs:subClassOf gpi:IntraChainInteraction ;
+    rdfs:label "adjacent residue interaction"@en ;
+    skos:definition "Between two saccharide residues joined by a glycosidic bond. The bond itself is not recorded; this is what the two residues do to each other apart from being bonded."@en .
+
+gpi:InterChainInteraction a owl:Class ; rdfs:subClassOf gpi:GlycanGlycanInteraction ;
+    rdfs:label "inter-chain interaction"@en ;
+    skos:definition "Between saccharide residues of two different glycan chains (two label_asym_id)."@en .
 
 gpi:ResidueInteractionSummary a owl:Class ;
     rdfs:label "residue-level interaction summary"@en ;
@@ -95,6 +145,10 @@ gpi:DHAAngle a owl:Class ; rdfs:subClassOf sio:SIO_000070 ; skos:broadMatch obo:
 gpi:InteractionAngle a owl:Class ; rdfs:subClassOf sio:SIO_000070 ; skos:broadMatch obo:NCIT_C67505 ; rdfs:label "other interaction angle"@en .
 
 # ======================================================= object properties
+# NOTE: a property used by both an interaction and a residue summary is left
+# without rdfs:domain on purpose. Declaring one makes RDFS inference type every
+# summary as an interaction (and gpi:label_asym_id would make it a profile),
+# and the SHACL shape of that class then rejects it.
 gpi:of_glycan_entity a owl:ObjectProperty ; rdfs:domain gpi:InteractionProfile ; rdfs:range gpi:GlycanEntity .
 gpi:has_interaction a owl:ObjectProperty ; rdfs:domain gpi:InteractionProfile ; rdfs:range gpi:NoncovalentInteraction .
 gpi:has_residue_interaction a owl:ObjectProperty ; rdfs:domain gpi:GlycanEntity ; rdfs:range gpi:ResidueInteractionSummary .
@@ -105,13 +159,32 @@ gpi:about_entry a owl:ObjectProperty ;
     rdfs:comment "GlycoNAVI TCarp entry (glyconavi:TCarpEntry, http://glycoinfo.org/pdb/{extended PDB ID})."@en .
 gpi:about_branch_entry a owl:ObjectProperty ; rdfs:domain gpi:GlycanEntity ;
     rdfs:comment "GlycoNAVI TCarp branch entry (glyconavi:BranchEntry) of a branched entity."@en .
-gpi:glycan_atom a owl:ObjectProperty ; rdfs:subPropertyOf sio:SIO_000132 ; rdfs:domain gpi:NoncovalentInteraction ;
-    rdfs:comment "Glycan heavy atom taking part in the interaction (atom_site IRI as used by TCarp)."@en .
-gpi:protein_atom a owl:ObjectProperty ; rdfs:subPropertyOf sio:SIO_000132 ; rdfs:domain gpi:NoncovalentInteraction ;
-    rdfs:comment "Protein heavy atom (or metal ion) taking part in the interaction; all ring atoms for ring-based types."@en .
-gpi:glycan_role a owl:ObjectProperty ; rdfs:range gpi:Role .
-gpi:glycan_comp a owl:ObjectProperty ; rdfs:comment "Chemical component of the glycan residue (ccrdf:)."@en .
-gpi:protein_comp a owl:ObjectProperty ; rdfs:comment "Chemical component of the protein residue (ccrdf:)."@en .
+# The atoms. Every interaction has one glycan side -- the residue of the copy
+# the profile is about -- and one partner side, whatever the partner is. The
+# subproperties say what it is, so that gpi:protein_atom means a protein atom
+# and nothing else; before 0.3 it also carried metal ions.
+gpi:participating_atom a owl:ObjectProperty ; rdfs:subPropertyOf sio:SIO_000132 ;
+    rdfs:domain gpi:Interaction ;
+    skos:definition "An atom of the deposited model taking part in the interaction (atom_site IRI as used by TCarp); all ring atoms for ring-based types."@en .
+gpi:glycan_atom a owl:ObjectProperty ; rdfs:subPropertyOf gpi:participating_atom ; rdfs:domain gpi:Interaction ;
+    skos:definition "Heavy atom of the glycan copy the interaction profile is about."@en .
+gpi:partner_atom a owl:ObjectProperty ; rdfs:subPropertyOf gpi:participating_atom ; rdfs:domain gpi:Interaction ;
+    skos:definition "Heavy atom of the other side, whatever it is. One of the three subproperties below is always present as well."@en .
+gpi:protein_atom a owl:ObjectProperty ; rdfs:subPropertyOf gpi:partner_atom ; rdfs:domain gpi:GlycanProteinInteraction ;
+    skos:definition "Heavy atom of the protein residue."@en .
+gpi:metal_atom a owl:ObjectProperty ; rdfs:subPropertyOf gpi:partner_atom ; rdfs:domain gpi:GlycanMetalInteraction ;
+    skos:definition "The metal ion the glycan chelates."@en .
+gpi:partner_glycan_atom a owl:ObjectProperty ; rdfs:subPropertyOf gpi:partner_atom ; rdfs:domain gpi:GlycanGlycanInteraction ;
+    skos:definition "Heavy atom of the saccharide residue on the other side."@en .
+
+gpi:glycan_role a owl:ObjectProperty ; rdfs:range gpi:Role ;
+    skos:definition "What the glycan side does in a directed interaction."@en .
+gpi:partner_role a owl:ObjectProperty ; rdfs:domain gpi:Interaction ; rdfs:range gpi:Role ;
+    skos:definition "What the other side does. Written when both sides are saccharide, where one role would not say which is which."@en .
+gpi:glycan_comp a owl:ObjectProperty ;
+    rdfs:comment "Chemical component of the glycan residue (ccrdf:)."@en .
+gpi:partner_comp a owl:ObjectProperty ;
+    rdfs:comment "Chemical component of the residue or ion on the other side (ccrdf:)."@en .
 gpi:interaction_class a owl:ObjectProperty ; rdfs:domain gpi:ResidueInteractionSummary .
 
 # ========================================================= data properties
@@ -125,16 +198,20 @@ gpi:label_asym_id a owl:DatatypeProperty ; rdfs:range xsd:string .
 gpi:model_num a owl:DatatypeProperty ; rdfs:domain gpi:InteractionProfile ; rdfs:range xsd:integer .
 gpi:altloc a owl:DatatypeProperty ; rdfs:domain gpi:InteractionProfile ; rdfs:range xsd:string ;
     rdfs:comment "label_alt_id of the conformer, or \"none\"."@en .
+# Where each side sits in the deposited model. One set of properties for the
+# other side whatever it is: what that side is said by the context class and by
+# which subproperty of gpi:partner_atom is used, not by repeating the kind in
+# the name of every property. (0.2.0 had a protein_* set and no other.)
 gpi:glycan_auth_asym_id a owl:DatatypeProperty ; rdfs:range xsd:string .
 gpi:glycan_auth_seq_id a owl:DatatypeProperty ; rdfs:range xsd:string .
-gpi:protein_auth_asym_id a owl:DatatypeProperty ; rdfs:range xsd:string .
-gpi:protein_auth_seq_id a owl:DatatypeProperty ; rdfs:range xsd:string .
 gpi:glycan_ins_code a owl:DatatypeProperty ; rdfs:range xsd:string ;
     rdfs:comment "pdbx_PDB_ins_code of the glycan residue; only present when the residue has one."@en .
-gpi:protein_ins_code a owl:DatatypeProperty ; rdfs:range xsd:string ;
-    rdfs:comment "pdbx_PDB_ins_code of the protein residue (e.g. Kabat 82A); only present when the residue has one."@en .
-gpi:protein_label_asym_id a owl:DatatypeProperty ; rdfs:range xsd:string .
-gpi:protein_label_seq_id a owl:DatatypeProperty ; rdfs:range xsd:string .
+gpi:partner_auth_asym_id a owl:DatatypeProperty ; rdfs:range xsd:string .
+gpi:partner_auth_seq_id a owl:DatatypeProperty ; rdfs:range xsd:string .
+gpi:partner_ins_code a owl:DatatypeProperty ; rdfs:range xsd:string ;
+    rdfs:comment "pdbx_PDB_ins_code of the residue on the other side; only present when it has one."@en .
+gpi:partner_label_asym_id a owl:DatatypeProperty ; rdfs:range xsd:string .
+gpi:partner_label_seq_id a owl:DatatypeProperty ; rdfs:range xsd:string .
 gpi:model_count a owl:DatatypeProperty ; rdfs:domain gpi:ResidueInteractionSummary ; rdfs:range xsd:integer .
 gpi:total_models a owl:DatatypeProperty ; rdfs:domain gpi:ResidueInteractionSummary ; rdfs:range xsd:integer .
 gpi:model_frequency a owl:DatatypeProperty ; rdfs:domain gpi:ResidueInteractionSummary ; rdfs:range xsd:decimal ;

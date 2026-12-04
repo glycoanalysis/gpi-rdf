@@ -102,6 +102,35 @@ PROTEIN_INTERACTIONS = [
     "VdWContact",
 ]
 ION_INTERACTIONS = ["MetalAcceptor"]  # the glycan chelates a metal ion
+# Between saccharides, and inside one residue. VdWContact and Hydrophobic are
+# left out on purpose: a glycan is densely packed, so nearly every pair of its
+# atoms that is not bonded is still within van der Waals range, and those
+# contacts trace the covalent shape rather than say anything about it. On 1AX1
+# (201 atoms) they are 222 of the 228 residue-to-residue hits, and 700 of 706
+# once a residue is compared with itself. --glycan-contacts turns them on.
+GLYCAN_INTERACTIONS = [
+    i for i in PROTEIN_INTERACTIONS if i not in {"VdWContact", "Hydrophobic"}
+]
+
+# Second class of every interaction: what the two partners are. The leaf is
+# decided from the atom_site records of the two sides, so it can be checked
+# against the data rather than taken on trust (see gpi-shapes.ttl).
+CONTEXT_PROTEIN = GPI.GlycanProteinInteraction
+CONTEXT_METAL = GPI.GlycanMetalInteraction
+
+
+def glycan_context(ls: dict, ps: dict, links: set) -> URIRef:
+    """The context class of an interaction between two saccharide records."""
+    lres = (ls["auth"][0], ls["auth"][1], ls["icode"])
+    pres = (ps["auth"][0], ps["auth"][1], ps["icode"])
+    if lres == pres:
+        return GPI.IntraResidueInteraction
+    if ls["label_asym_id"] != ps["label_asym_id"]:
+        return GPI.InterChainInteraction
+    if frozenset((lres, pres)) in links:
+        return GPI.AdjacentResidueInteraction
+    return GPI.IntraChainInteraction
+
 
 # ProLIF class -> (gpi class, glycan role, IRI slug)
 TYPES = {
@@ -122,6 +151,25 @@ TYPES = {
     "XBAcceptor": (GPI.HalogenBond, GPI.Acceptor, "xbond-acceptor"),
     "VdWContact": (GPI.VanDerWaalsContact, None, "vdw"),
     "MetalAcceptor": (GPI.MetalCoordination, GPI.Acceptor, "metal"),
+}
+# What the OTHER side does, for the types where it is not the same as the
+# glycan's. Written when both sides are saccharide, where one role cannot say
+# which residue is the donor and which the acceptor.
+PARTNER_ROLES = {
+    "CHPi": GPI.Ring,
+    "CHPiRing": GPI.Ring,
+    "HBDonor": GPI.Acceptor,
+    "HBAcceptor": GPI.Donor,
+    "ImplicitHBDonor": GPI.Acceptor,
+    "ImplicitHBAcceptor": GPI.Donor,
+    "Cationic": GPI.Anion,
+    "Anionic": GPI.Cation,
+    "FaceToFace": GPI.Ring,
+    "EdgeToFace": GPI.Ring,
+    "CationPi": GPI.Ring,
+    "PiCation": GPI.Cation,
+    "XBDonor": GPI.Acceptor,
+    "XBAcceptor": GPI.Donor,
 }
 # ProLIF metadata key -> (gpi measurement class, unit)
 MEASUREMENTS = {
@@ -165,6 +213,69 @@ def drop_attached(ifp: dict, attachments, protein: plf.Molecule) -> dict:
         num = atom.GetIntProp(RESNUM_PROP) if atom.HasProp(RESNUM_PROP) else pres.number
         if (key(lres), (pres.name, num, pres.chain)) not in pairs:
             keep[lres, pres] = v
+    return type(ifp)(keep)
+
+
+def bonded_atom_pairs(glycan: plf.Molecule) -> set[tuple[int, int]]:
+    """Both orderings of every covalently bonded pair of atoms of the glycan."""
+    pairs = set()
+    for bond in glycan.GetBonds():
+        i, j = bond.GetBeginAtomIdx(), bond.GetEndAtomIdx()
+        pairs |= {(i, j), (j, i)}
+    return pairs
+
+
+def linked_residues(glycan: plf.Molecule, index: dict) -> set[frozenset]:
+    """Pairs of glycan residues joined by a bond -- the glycosidic linkages.
+
+    Keyed by the atom_site residue, like everything else written out, rather
+    than by the ProLIF residue id, whose numbering prolif_safe may have changed.
+    """
+    links = set()
+    for bond in glycan.GetBonds():
+        a = index.get(atom_key(glycan, bond.GetBeginAtomIdx()))
+        b = index.get(atom_key(glycan, bond.GetEndAtomIdx()))
+        if a and b:
+            ra = (a["auth"][0], a["auth"][1], a["icode"])
+            rb = (b["auth"][0], b["auth"][1], b["icode"])
+            if ra != rb:
+                links.add(frozenset((ra, rb)))
+    return links
+
+
+def glycan_self_ifp(ifp: dict, bonded: set[tuple[int, int]]) -> dict:
+    """The glycan's interactions with itself, each one kept once.
+
+    ProLIF is handed the glycan as both sides, so it walks every ordered pair of
+    residues and every ordered pair of atoms within one: a hydrogen bond comes
+    back twice, as a donor from one side and an acceptor from the other. Keeping
+    the direction whose glycan atom has the lower index keeps one record of each
+    with the role it has in that direction.
+
+    An interaction whose two atoms are bonded to each other is the covalent
+    structure, not an interaction across it, and is dropped -- the glycosidic
+    bond between two residues. (Within one residue ProLIF has already dropped
+    everything closer than three bonds.)
+    """
+    keep = {}
+    for residues, interactions in ifp.items():
+        kept = {}
+        for name, hits in interactions.items():
+            here = [
+                meta
+                for meta in hits
+                if min(meta["parent_indices"]["ligand"])
+                < min(meta["parent_indices"]["protein"])
+                and not any(
+                    (i, j) in bonded
+                    for i in meta["parent_indices"]["ligand"]
+                    for j in meta["parent_indices"]["protein"]
+                )
+            ]
+            if here:
+                kept[name] = here
+        if kept:
+            keep[residues] = kept
     return type(ifp)(keep)
 
 
@@ -244,6 +355,8 @@ def convert_entry(  # noqa: PLR0912, PLR0915
     max_models: int | None = None,
     prolif_version: str = "unknown",
     figures: bool = True,
+    glycan_glycan: bool = True,
+    glycan_contacts: bool = False,
 ) -> EntryResult:
     """Compute the GPI graph of one mmCIF entry. Figures are written to
     ``workdir/figures``; ``workdir`` also holds the temporary receptor files."""
@@ -357,11 +470,31 @@ def convert_entry(  # noqa: PLR0912, PLR0915
             ifp = drop_attached(
                 fp.generate(glycan, protein, metadata=True), attachments, protein
             )
-            results.append((ifp, protein))
+            results.append((ifp, protein, "protein"))
         ions = ions_molecule(index)
         if ions is not None:
             ion_fp = plf.Fingerprint(ION_INTERACTIONS, count=True)
-            results.append((ion_fp.generate(glycan, ions, metadata=True), ions))
+            results.append(
+                (ion_fp.generate(glycan, ions, metadata=True), ions, "metal")
+            )
+        if glycan_glycan:
+            # the glycan as both sides, with a residue allowed to meet itself
+            self_fp = plf.Fingerprint(
+                GLYCAN_INTERACTIONS if not glycan_contacts else PROTEIN_INTERACTIONS,
+                count=True,
+                ignore=lambda _lres, _pres: False,
+            )
+            results.append(
+                (
+                    glycan_self_ifp(
+                        self_fp.generate(glycan, glycan, metadata=True),
+                        bonded_atom_pairs(glycan),
+                    ),
+                    glycan,
+                    "glycan",
+                )
+            )
+        links = linked_residues(glycan, index)
         for res in glycan.residues.values():
             info = index.get(atom_key(res, 0))
             if info:
@@ -397,7 +530,7 @@ def convert_entry(  # noqa: PLR0912, PLR0915
                 g.add((fig, RDFS.label, Literal(f"{pid} entity {eid} asym {asym} model {model} altloc {alt or 'none'}: 2D interaction diagram")))  # fmt: skip
 
         profiles: dict = {}
-        for res_ifp, prot_mol in results:
+        for res_ifp, prot_mol, context_kind in results:
             for (lres, pres), data in res_ifp.items():
                 for name, hits in data.items():
                     cls, role, slug = TYPES[name]
@@ -409,6 +542,13 @@ def convert_entry(  # noqa: PLR0912, PLR0915
                         if not ls or not ps or not all(ls) or not all(ps):
                             continue  # capping H or atoms added by PDBFixer
                         eid, asym = ls[0]["entity_id"], ls[0]["label_asym_id"]
+                        if context_kind == "protein":
+                            context, partner_atom = CONTEXT_PROTEIN, GPI.protein_atom
+                        elif context_kind == "metal":
+                            context, partner_atom = CONTEXT_METAL, GPI.metal_atom
+                        else:
+                            context = glycan_context(ls[0], ps[0], links)
+                            partner_atom = GPI.partner_glycan_atom
                         if (eid, asym) not in profiles:
                             prof = URIRef(f"{root}/entity/{eid}/asym/{asym}/model/{model}/alt/{alt or 'none'}")  # fmt: skip
                             profiles[eid, asym] = prof
@@ -433,7 +573,8 @@ def convert_entry(  # noqa: PLR0912, PLR0915
                             continue
                         result.interactions += 1
                         g.add((prof, GPI.has_interaction, node))
-                        g.add((node, RDF.type, cls))
+                        g.add((node, RDF.type, cls))  # what the atoms do
+                        g.add((node, RDF.type, context))  # what the partners are
                         # chains and numbers from atom_site: ProLIF's residue IDs
                         # may carry segment numbers made up by prolif_safe
                         gch, gnum = (
@@ -448,10 +589,13 @@ def convert_entry(  # noqa: PLR0912, PLR0915
                         g.add((node, GPI.prolif_type, Literal(name)))
                         if role is not None:
                             g.add((node, GPI.glycan_role, role))
+                        if context_kind == "glycan" and name in PARTNER_ROLES:
+                            g.add((node, GPI.partner_role, PARTNER_ROLES[name]))
                         for s in ls:
                             g.add((node, GPI.glycan_atom, atom(s)))
                         for s in ps:
-                            g.add((node, GPI.protein_atom, atom(s)))
+                            g.add((node, GPI.partner_atom, atom(s)))
+                            g.add((node, partner_atom, atom(s)))
                         for key in MEASUREMENTS:
                             if key in meta:
                                 measure(node, key, meta[key])
@@ -466,21 +610,22 @@ def convert_entry(  # noqa: PLR0912, PLR0915
                         )
                         if ls[0]["icode"]:
                             g.add((node, GPI.glycan_ins_code, Literal(ls[0]["icode"])))
-                        g.add((node, GPI.protein_comp, CC[pres.name]))
-                        g.add((node, GPI.protein_auth_asym_id, Literal(pch)))
+                        g.add((node, GPI.partner_comp, CC[pres.name]))
+                        g.add((node, GPI.partner_auth_asym_id, Literal(pch)))
                         g.add(
                             (
                                 node,
-                                GPI.protein_auth_seq_id,
+                                GPI.partner_auth_seq_id,
                                 Literal(str(ps[0]["auth"][1])),
                             )
                         )
                         if ps[0]["icode"]:
-                            g.add((node, GPI.protein_ins_code, Literal(ps[0]["icode"])))
-                        g.add((node, GPI.protein_label_asym_id, Literal(ps[0]["label_asym_id"])))  # fmt: skip
-                        g.add((node, GPI.protein_label_seq_id, Literal(ps[0]["label_seq_id"])))  # fmt: skip
+                            g.add((node, GPI.partner_ins_code, Literal(ps[0]["icode"])))
+                        g.add((node, GPI.partner_label_asym_id, Literal(ps[0]["label_asym_id"])))  # fmt: skip
+                        g.add((node, GPI.partner_label_seq_id, Literal(ps[0]["label_seq_id"])))  # fmt: skip
                         akey = (eid, asym, name, lres.name, gch, gnum, pres.name, pch, pnum)  # fmt: skip
                         a = agg.setdefault(akey, {"cls": cls, "role": role, "slug": slug,
+                                                  "context": context,
                                                   "plabel": (ps[0]["label_asym_id"], ps[0]["label_seq_id"]),
                                                   "gseq": (ls[0]["auth"][1], ls[0]["icode"]),
                                                   "pseq": (ps[0]["auth"][1], ps[0]["icode"]),
@@ -505,6 +650,7 @@ def convert_entry(  # noqa: PLR0912, PLR0915
         node = URIRef(f"{root}/entity/{eid}/asym/{asym}/residue-interaction/{a['slug']}/{gch}.{gnum}.{gn}_{pch}.{pnum}.{pn}")  # fmt: skip
         g.add((ent, GPI.has_residue_interaction, node))
         g.add((node, RDF.type, GPI.ResidueInteractionSummary))
+        g.add((node, RDF.type, a["context"]))
         g.add((node, RDFS.label, Literal(f"{a['slug']} {gn} {gch}{gnum} - {pn} {pch}{pnum}: {len(models)}/{total_models} models")))  # fmt: skip
         g.add((node, GPI.interaction_class, a["cls"]))
         g.add((node, GPI.prolif_type, Literal(name)))
@@ -516,13 +662,13 @@ def convert_entry(  # noqa: PLR0912, PLR0915
         g.add((node, GPI.glycan_auth_seq_id, Literal(str(a["gseq"][0]))))
         if a["gseq"][1]:
             g.add((node, GPI.glycan_ins_code, Literal(a["gseq"][1])))
-        g.add((node, GPI.protein_comp, CC[pn]))
-        g.add((node, GPI.protein_auth_asym_id, Literal(pch)))
-        g.add((node, GPI.protein_auth_seq_id, Literal(str(a["pseq"][0]))))
+        g.add((node, GPI.partner_comp, CC[pn]))
+        g.add((node, GPI.partner_auth_asym_id, Literal(pch)))
+        g.add((node, GPI.partner_auth_seq_id, Literal(str(a["pseq"][0]))))
         if a["pseq"][1]:
-            g.add((node, GPI.protein_ins_code, Literal(a["pseq"][1])))
-        g.add((node, GPI.protein_label_asym_id, Literal(a["plabel"][0])))
-        g.add((node, GPI.protein_label_seq_id, Literal(a["plabel"][1])))
+            g.add((node, GPI.partner_ins_code, Literal(a["pseq"][1])))
+        g.add((node, GPI.partner_label_asym_id, Literal(a["plabel"][0])))
+        g.add((node, GPI.partner_label_seq_id, Literal(a["plabel"][1])))
         g.add((node, GPI.model_count, Literal(len(models))))
         g.add((node, GPI.total_models, Literal(total_models)))
         g.add((node, GPI.model_frequency, dec(len(models) / total_models, 4)))  # fmt: skip

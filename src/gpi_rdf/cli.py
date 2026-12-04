@@ -24,6 +24,10 @@ def _entry_opts(p: argparse.ArgumentParser) -> None:
     p.add_argument("--max-models", type=int, help="first N models only")
     p.add_argument("--no-check", action="store_true", help="skip SHACL validation")
     p.add_argument("--no-figures", action="store_true")
+    p.add_argument("--no-glycan-glycan", action="store_true",
+                   help="skip the interactions of the glycan with itself")  # fmt: skip
+    p.add_argument("--glycan-contacts", action="store_true",
+                   help="also van der Waals and hydrophobic between saccharides")  # fmt: skip
 
 
 def _entry_extra(a: argparse.Namespace) -> list[str]:
@@ -36,6 +40,10 @@ def _entry_extra(a: argparse.Namespace) -> list[str]:
         extra.append("--no-check")
     if a.no_figures:
         extra.append("--no-figures")
+    if a.no_glycan_glycan:
+        extra.append("--no-glycan-glycan")
+    if a.glycan_contacts:
+        extra.append("--glycan-contacts")
     return extra
 
 
@@ -95,7 +103,9 @@ def main(argv: list[str] | None = None) -> int:  # noqa: PLR0911
 
         row = run_entry(a.cif, a.out, figure_base=a.figure_base or DEFAULT_FIGURE_BASE,
                         max_models=a.max_models, check=not a.no_check,
-                        figures=not a.no_figures)  # fmt: skip
+                        figures=not a.no_figures,
+                        glycan_glycan=not a.no_glycan_glycan,
+                        glycan_contacts=a.glycan_contacts)  # fmt: skip
         print(
             json.dumps(row) if a.json else "\t".join(f"{k}={v}" for k, v in row.items())
         )

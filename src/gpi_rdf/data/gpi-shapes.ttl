@@ -52,17 +52,52 @@ gpish:Interaction a sh:NodeShape ; sh:targetClass gpi:NoncovalentInteraction ;
   sh:property [ sh:path [ sh:inversePath gpi:has_interaction ] ; sh:minCount 1 ; sh:maxCount 1 ;
                 sh:message "every interaction belongs to exactly one profile" ] ;
   sh:property [ sh:path gpi:glycan_atom ; sh:minCount 1 ; sh:pattern "^https://rdf\\.wwpdb\\.org/pdb/pdb_[0-9a-z]{8}/atom_site/[0-9]+$" ] ;
-  sh:property [ sh:path gpi:protein_atom ; sh:minCount 1 ; sh:pattern "^https://rdf\\.wwpdb\\.org/pdb/pdb_[0-9a-z]{8}/atom_site/[0-9]+$" ] ;
+  sh:property [ sh:path gpi:partner_atom ; sh:minCount 1 ; sh:pattern "^https://rdf\\.wwpdb\\.org/pdb/pdb_[0-9a-z]{8}/atom_site/[0-9]+$" ] ;
   sh:property [ sh:path gpi:glycan_role ; sh:maxCount 1 ; sh:in ( gpi:Donor gpi:Acceptor gpi:Cation gpi:Anion gpi:CH gpi:Ring ) ] ;
+  sh:property [ sh:path gpi:partner_role ; sh:maxCount 1 ; sh:in ( gpi:Donor gpi:Acceptor gpi:Cation gpi:Anion gpi:CH gpi:Ring ) ] ;
   sh:property [ sh:path gpi:glycan_comp ; sh:minCount 1 ; sh:maxCount 1 ; sh:pattern "^https://rdf\\.wwpdb\\.org/cc/" ] ;
-  sh:property [ sh:path gpi:protein_comp ; sh:minCount 1 ; sh:maxCount 1 ; sh:pattern "^https://rdf\\.wwpdb\\.org/cc/" ] ;
+  sh:property [ sh:path gpi:partner_comp ; sh:minCount 1 ; sh:maxCount 1 ; sh:pattern "^https://rdf\\.wwpdb\\.org/cc/" ] ;
   sh:property [ sh:path gpi:glycan_auth_seq_id ; sh:minCount 1 ; sh:maxCount 1 ; sh:pattern "^-?[0-9]+$" ] ;
-  sh:property [ sh:path gpi:protein_auth_seq_id ; sh:minCount 1 ; sh:maxCount 1 ; sh:pattern "^-?[0-9]+$" ] ;
+  sh:property [ sh:path gpi:partner_auth_seq_id ; sh:minCount 1 ; sh:maxCount 1 ; sh:pattern "^-?[0-9]+$" ] ;
   sh:property [ sh:path gpi:glycan_ins_code ; sh:maxCount 1 ; sh:pattern "^[A-Za-z0-9]+$" ] ;
-  sh:property [ sh:path gpi:protein_ins_code ; sh:maxCount 1 ; sh:pattern "^[A-Za-z0-9]+$" ] ;
+  sh:property [ sh:path gpi:partner_ins_code ; sh:maxCount 1 ; sh:pattern "^[A-Za-z0-9]+$" ] ;
+  # exactly one context class, and it has to agree with the data
+  sh:xone (
+    [ sh:class gpi:GlycanProteinInteraction ]
+    [ sh:class gpi:GlycanMetalInteraction ]
+    [ sh:class gpi:IntraResidueInteraction ]
+    [ sh:class gpi:IntraChainInteraction ]
+    [ sh:class gpi:InterChainInteraction ]
+  ) ;
+  # the atoms have to match the context class (only an interaction has atoms)
+  sh:or ( [ sh:not [ sh:class gpi:GlycanProteinInteraction ] ]
+          [ sh:property [ sh:path gpi:protein_atom ; sh:minCount 1 ] ] ) ;
+  sh:or ( [ sh:not [ sh:class gpi:GlycanMetalInteraction ] ]
+          [ sh:property [ sh:path gpi:metal_atom ; sh:minCount 1 ] ] ) ;
+  sh:or ( [ sh:not [ sh:class gpi:GlycanGlycanInteraction ] ]
+          [ sh:property [ sh:path gpi:partner_glycan_atom ; sh:minCount 1 ] ] ) ;
+  # metal coordination and the metal context imply each other
+  sh:or ( [ sh:not [ sh:class gpi:MetalCoordination ] ]
+          [ sh:class gpi:GlycanMetalInteraction ] ) ;
+  sh:or ( [ sh:not [ sh:class gpi:GlycanMetalInteraction ] ]
+          [ sh:class gpi:MetalCoordination ] ) ;
   sh:property [ sh:path sio:SIO_000216 ; sh:minCount 1 ; sh:node gpish:Measurement ] ;
   sh:property [ sh:path sio:SIO_000216 ; sh:qualifiedValueShape [ sh:class gpi:InteratomicDistance ] ;
                 sh:qualifiedMinCount 1 ; sh:qualifiedMaxCount 1 ; sh:message "exactly one interaction distance" ] .
+
+# The context class says what the partners are; these check it against the
+# records of the two sides, so that it cannot quietly disagree with them. They
+# target the residue summary as well as the interaction, which is why they only
+# use what both carry -- the summary aggregates residues and has no atoms.
+gpish:IntraResidueContext a sh:NodeShape ; sh:targetClass gpi:IntraResidueInteraction ;
+  sh:property [ sh:path gpi:partner_auth_asym_id ; sh:equals gpi:glycan_auth_asym_id ;
+                sh:message "inside one residue, both sides are in the same chain" ] ;
+  sh:property [ sh:path gpi:partner_auth_seq_id ; sh:equals gpi:glycan_auth_seq_id ;
+                sh:message "inside one residue, both sides have the same residue number" ] .
+
+gpish:InterChainContext a sh:NodeShape ; sh:targetClass gpi:InterChainInteraction ;
+  sh:property [ sh:path gpi:partner_label_asym_id ; sh:disjoint gpi:label_asym_id ;
+                sh:message "between two chains, the other side is in a different label_asym_id" ] .
 
 gpish:Measurement a sh:NodeShape ;
   sh:property [ sh:path sio:SIO_000300 ; sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:decimal ] ;
