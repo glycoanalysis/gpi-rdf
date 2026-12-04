@@ -311,16 +311,35 @@ def test_entry_chain_icode_negative(out_1ax1, tmp_path):
     assert interactions(tmp_path / "out" / "turtle" / "pdb_00001ax1.ttl.gz") == (
         interactions(out / "turtle" / "pdb_00001ax1.ttl.gz")
     )
-    assert {str(o) for o in renamed.objects(None, GPI.protein_auth_asym_id)} == {"X"}
+    protein_chains = {
+        str(renamed.value(s, GPI.partner_auth_asym_id))
+        for s in renamed.subjects(RDF.type, GPI.GlycanProteinInteraction)
+    }
+    assert protein_chains == {"X"}
 
 
 @pytest.mark.slow
 def test_entry_glycan_only(tmp_path):
-    """No protein at all (1AO4): nothing to compute, no error."""
+    """No protein at all (1AO4): what the glycan does to itself is still an
+    entry's worth of data. Before 0.3 this was "no-interaction"."""
     from gpi_rdf.entry import run_entry
 
     row = run_entry(DATA / "1AO4.cif.gz", tmp_path / "out", figures=False)
-    assert row["status"] == "no-interaction", row
+    assert row["status"] == "ok", row
+    assert row["interactions"] > 0
+    g = load(tmp_path / "out" / "turtle" / "pdb_00001ao4.ttl.gz")
+    contexts = {
+        o
+        for s_ in g.subjects(GPI.prolif_type, None)
+        for o in g.objects(s_, RDF.type)
+        if str(o).startswith(str(GPI)) and "Interaction" in str(o)
+    }
+    assert contexts, "no context class"
+    assert GPI.GlycanProteinInteraction not in contexts
+    # every interaction names the other saccharide (a summary has no atoms)
+    for s_ in g.subjects(RDF.type, GPI.IntraResidueInteraction):
+        if "/interaction/" in s_:
+            assert set(g.objects(s_, GPI.partner_glycan_atom))
 
 
 @pytest.mark.slow
@@ -509,3 +528,114 @@ def test_figures_are_served_without_a_cdn(tmp_path):
         served = figures / "vis" / name
         assert served.is_file() and served.stat().st_size > 1000
     install(figures)  # idempotent
+
+
+class TestInteractionContext:
+    """Every interaction carries a type class and a context class, and the
+    context has to agree with the records of the two sides."""
+
+    CONTEXTS = (
+        GPI.GlycanProteinInteraction,
+        GPI.GlycanMetalInteraction,
+        GPI.IntraResidueInteraction,
+        GPI.IntraChainInteraction,
+        GPI.AdjacentResidueInteraction,
+        GPI.InterChainInteraction,
+    )
+
+    def contexts_of(self, g, node):
+        return {o for o in g.objects(node, RDF.type) if o in self.CONTEXTS}
+
+    def test_every_interaction_has_exactly_one_context(self, out_1ax1):
+        out, _ = out_1ax1
+        g = load(out / "turtle" / "pdb_00001ax1.ttl.gz")
+        nodes = [s for s in g.subjects(GPI.prolif_type, None) if "/interaction/" in s]
+        assert nodes
+        for node in nodes:
+            found = self.contexts_of(g, node)
+            # AdjacentResidueInteraction is a subclass of IntraChainInteraction
+            # but only the leaf is asserted
+            assert len(found) == 1, (node, found)
+
+    def test_context_matches_the_two_sides(self, out_1ax1):
+        """The class is not taken on trust: an intra-residue interaction has the
+        same residue on both sides, an inter-chain one two different chains."""
+        out, _ = out_1ax1
+        g = load(out / "turtle" / "pdb_00001ax1.ttl.gz")
+        for node in g.subjects(GPI.prolif_type, None):
+            ctx = self.contexts_of(g, node)
+            if not ctx:
+                continue
+            # holds for the interaction and for the residue summary alike
+            (ctx,) = ctx
+            gch = g.value(node, GPI.glycan_auth_asym_id)
+            pch = g.value(node, GPI.partner_auth_asym_id)
+            gnum = g.value(node, GPI.glycan_auth_seq_id)
+            pnum = g.value(node, GPI.partner_auth_seq_id)
+            if ctx == GPI.IntraResidueInteraction:
+                assert (gch, gnum) == (pch, pnum)
+            elif ctx in (GPI.IntraChainInteraction, GPI.AdjacentResidueInteraction):
+                assert (gch, gnum) != (pch, pnum)
+
+    def test_the_partner_is_named_twice(self, out_1ax1):
+        """Once generically and once by what it is, so that a query can ask
+        either way without a reasoner."""
+        out, _ = out_1ax1
+        g = load(out / "turtle" / "pdb_00001ax1.ttl.gz")
+        specific = (GPI.protein_atom, GPI.metal_atom, GPI.partner_glycan_atom)
+        for node in g.subjects(GPI.prolif_type, None):
+            if "/interaction/" not in node or not self.contexts_of(g, node):
+                continue
+            generic = set(g.objects(node, GPI.partner_atom))
+            assert generic
+            named = {o for p in specific for o in g.objects(node, p)}
+            assert named == generic, node
+
+    def test_a_glycan_pair_is_written_once(self, out_1ax1):
+        """ProLIF is handed the glycan as both sides, so it sees every pair
+        twice -- as a donor from one side and an acceptor from the other."""
+        out, _ = out_1ax1
+        g = load(out / "turtle" / "pdb_00001ax1.ttl.gz")
+        seen = set()
+        for node in g.subjects(RDF.type, GPI.AdjacentResidueInteraction):
+            if "/interaction/" not in node:
+                continue
+            atoms = frozenset(
+                str(o)
+                for p in (GPI.glycan_atom, GPI.partner_atom)
+                for o in g.objects(node, p)
+            )
+            assert atoms not in seen, f"{node} repeats {atoms}"
+            seen.add(atoms)
+
+    def test_glycan_contacts_are_left_out_by_default(self, out_1ax1):
+        """Between saccharides, van der Waals contacts trace the covalent shape
+        rather than say anything about it, and swamp everything else."""
+        out, _ = out_1ax1
+        g = load(out / "turtle" / "pdb_00001ax1.ttl.gz")
+        for node in g.subjects(RDF.type, GPI.VanDerWaalsContact):
+            assert self.contexts_of(g, node) <= {
+                GPI.GlycanProteinInteraction,
+                GPI.GlycanMetalInteraction,
+            }, node
+
+
+def test_glycan_self_ifp_drops_bonded_pairs_and_mirrors():
+    from gpi_rdf.convert import glycan_self_ifp
+
+    def meta(lig, prot):
+        return {"parent_indices": {"ligand": lig, "protein": prot}}
+
+    ifp = {
+        ("A", "B"): {
+            "HBDonor": [
+                meta((1,), (9,)),  # kept: 1 < 9 and not bonded
+                meta((9,), (1,)),  # the same pair mirrored
+                meta((2,), (3,)),  # bonded to each other
+            ]
+        },
+        ("B", "A"): {"HBDonor": [meta((9,), (1,))]},
+    }
+    out = glycan_self_ifp(ifp, {(2, 3), (3, 2)})
+    assert list(out) == [("A", "B")]
+    assert out["A", "B"]["HBDonor"] == [meta((1,), (9,))]

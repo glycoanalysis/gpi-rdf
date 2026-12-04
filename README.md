@@ -1,6 +1,6 @@
 # gpi-rdf
 
-Glycan–protein interactions of PDB entries as RDF (GPI) for
+Glycan interactions of PDB entries as RDF (GPI) for
 [GlycoNAVI TCarp](https://glyconavi.org/TCarp/).
 
 For every glycan copy, model and alternate conformer of an entry, the
@@ -12,8 +12,15 @@ the TCarp graph (same extended PDB IDs and wwPDB/RDF atom IRIs), with 2D
 interaction diagrams, residue-level frequencies over models and conformers,
 provenance (PROV, PAV) and a SHACL check of every entry.
 
+Each interaction carries **two classes**: what the atoms do (a hydrogen bond,
+a CH–π…) and what the two partners are (a protein residue, a metal ion, or
+another saccharide — of the same chain, of another chain, or the same residue).
+An entry of nothing but sugar therefore has interactions of its own, which is
+what holds a glycan in its conformation.
+
 - Vocabulary: `src/gpi_rdf/data/gpi.ttl` (`http://glyconavi.org/ontology/gpi#`, CC0)
 - Shapes: `src/gpi_rdf/data/gpi-shapes.ttl`
+- **Schema, diagrams and sample SPARQL: [`docs/schema.md`](docs/schema.md)**
 - Data license: CC BY 4.0
 
 ## Usage
@@ -49,6 +56,12 @@ out/turtle/{code}.ttl.gz              TCarp output (= entries with glycans)
   interrupted run; `--prune` removes entries TCarp no longer has.
 - `--jobs N`: entries processed at the same time, each in its own process with a
   time limit (`--timeout`, default 3600 s); `0` means one per CPU minus one.
+- `--no-glycan-glycan`: leave out what the glycan does to itself.
+- `--glycan-contacts`: also compute van der Waals and hydrophobic contacts
+  between saccharides. Off by default: a glycan is packed densely enough that
+  almost every unbonded pair of its atoms is in van der Waals range, so these
+  trace its covalent shape instead of saying anything about it (on 1AX1 they
+  are 222 of 228 saccharide-to-saccharide hits).
   A crash or a time-out is logged and the batch goes on.
 - No network is needed: nonstandard residues are read from `mmcif/cc`.
 

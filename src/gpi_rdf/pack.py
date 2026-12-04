@@ -49,12 +49,17 @@ def dataset_graph(out: Path, public_base: str = DEFAULT_PUBLIC_BASE) -> Graph:
     today = Literal(dt.date.today(), datatype=XSD.date)
     for t in (VOID.Dataset, DCAT.Dataset):
         g.add((ds, RDF.type, t))
-    g.add((ds, DCTERMS.title, Literal("GlycoNAVI glycan-protein interactions (GPI)", lang="en")))  # fmt: skip
+    g.add((ds, DCTERMS.title, Literal("GlycoNAVI glycan interactions (GPI)", lang="en")))  # fmt: skip
     g.add((ds, DCTERMS.description, Literal(
-        "Typed, geometry-based glycan-protein interactions (CH-pi, hydrogen bonds, "
-        "salt bridges, hydrophobic, pi stacking, cation-pi, halogen bonds, van der "
-        "Waals contacts, metal coordination) for every model and alternate conformer "
-        "of PDB entries with glycans (TCarp), computed with glycoanalysis/ProLIF.",
+        "Typed, geometry-based non-covalent interactions of the glycans of PDB "
+        "entries (TCarp) -- with protein residues, with metal ions, and with other "
+        "saccharide residues of the same chain, of another chain or of the same "
+        "residue -- for every model and alternate conformer, computed with "
+        "glycoanalysis/ProLIF. CH-pi, hydrogen bonds, salt bridges, hydrophobic "
+        "contacts, pi stacking, cation-pi, halogen bonds, van der Waals contacts and "
+        "metal coordination. Every interaction carries one class for what the atoms "
+        "do and one for what the two partners are; van der Waals and hydrophobic "
+        "contacts are computed against protein and metal only.",
         lang="en")))  # fmt: skip
     g.add((ds, DCTERMS.license, CCBY))
     g.add((ds, DCTERMS.publisher, URIRef("https://glyconavi.org/")))
