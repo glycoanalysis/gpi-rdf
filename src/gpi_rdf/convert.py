@@ -206,8 +206,15 @@ def chain_figures(glycan: plf.Molecule, fig_ifp: dict, index: dict):
             kept = {}
             for name, hits in interactions.items():
                 here = [
-                    {**meta, "parent_indices": {**meta["parent_indices"],
-                                                "ligand": tuple(renumber[i] for i in meta["parent_indices"]["ligand"])}}  # fmt: skip
+                    {
+                        **meta,
+                        "parent_indices": {
+                            **meta["parent_indices"],
+                            "ligand": tuple(
+                                renumber[i] for i in meta["parent_indices"]["ligand"]
+                            ),
+                        },
+                    }  # fmt: skip
                     for meta in hits
                     if all(i in renumber for i in meta["parent_indices"]["ligand"])
                 ]
@@ -377,9 +384,9 @@ def convert_entry(  # noqa: PLR0912, PLR0915
                 eid, asym = key
                 fp.ifp = {0: chain_ifp}
                 fname = f"{pid}_model{model}_alt{alt or 'none'}_{asym}.html"
-                fp.plot_lignetwork(
-                    plf.Molecule(chain), kind="frame", frame=0
-                ).save(str(figdir / fname))
+                fp.plot_lignetwork(plf.Molecule(chain), kind="frame", frame=0).save(
+                    str(figdir / fname)
+                )
                 localise_file(figdir / fname)  # vis-network from beside it
                 result.figures.append(fname)
                 fig = URIRef(f"{figure_base}/{pid}/{fname}")

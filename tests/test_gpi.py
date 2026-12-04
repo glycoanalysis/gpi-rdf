@@ -495,11 +495,12 @@ def test_figures_are_served_without_a_cdn(tmp_path):
     files are copied in beside them and the URLs point at that copy."""
     from gpi_rdf.figures import CDN_FILES, install, localise
 
-    html = '<script src="%s"></script><link href="%s">' % tuple(CDN_FILES)
+    js, css = CDN_FILES
+    html = f'<script src="{js}"></script><link href="{css}">'
     out = localise(html)
     assert "unpkg.com" not in out
-    assert '../vis/vis-network.min.js' in out
-    assert '../vis/vis-network.min.css' in out
+    assert "../vis/vis-network.min.js" in out
+    assert "../vis/vis-network.min.css" in out
 
     figures = tmp_path / "figures"
     (figures / "pdb_00001ax1").mkdir(parents=True)
