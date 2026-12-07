@@ -18,6 +18,12 @@ from pdbfixer.pdbfixer import CCDResidueDefinition
 from .cif import label_to_auth_chains, prolif_safe
 
 CCD_ENV = "GPI_CCD_DIR"
+# Both random number generators that decide where the added atoms end up: the
+# Python one PDBFixer uses to place them before minimising, and the OpenMM one
+# driving the Langevin dynamics that anneals them. Left to itself OpenMM takes a
+# random seed, so the same entry could gain or lose an interaction between two
+# runs of the same version.
+SEED = 20261201
 # PDBFixer minimises added heavy atoms against every atom of the structure; with
 # thousands of them (cryo-EM models without side chains) that takes hours. Above
 # this many, the atoms keep the template positions overlaid on the residue.
@@ -53,6 +59,7 @@ class LocalCCDFixer(PDBFixer):
         return self._ccdCache[name]
 
     def addMissingAtoms(self, seed=None):  # noqa: N802 (PDBFixer API)
+        """PDBFixer's, without the annealing when there is too much to place."""
         self.added_heavy_atoms = sum(len(v) for v in self.missingAtoms.values()) + sum(
             len(v) for v in self.missingTerminals.values()
         )
@@ -110,7 +117,7 @@ def protein_with_h(
         ccd_dir = Path(os.environ[CCD_ENV])
     # OpenMM and PDBFixer place new atoms at random positions before minimising;
     # a fixed seed makes the hydrogens, and so the explicit H-bonds, reproducible
-    random.seed(20261201)
+    random.seed(SEED)
     fixer = LocalCCDFixer(filename=str(src))
     fixer.ccd_dir = ccd_dir
     fixer.removeHeterogens(keepWater=False)
@@ -121,7 +128,7 @@ def protein_with_h(
     fixer.findMissingAtoms()
     if cropped:
         fixer.missingTerminals = {}
-    fixer.addMissingAtoms()
+    fixer.addMissingAtoms(seed=SEED)
     fixer.addMissingHydrogens(7.0)
     fits_pdb = fixer.topology.getNumAtoms() <= 99_999 and all(
         len(chain.id) <= 1 for chain in fixer.topology.chains()
