@@ -85,7 +85,7 @@ def topology_elements(topology) -> list[str]:
 
 
 def protein_with_h(
-    src: Path, workdir: Path, ccd_dir: Path | None = None, near=None
+    src: Path, workdir: Path, ccd_dir: Path | None = None, near=None, cropped=False
 ) -> tuple[plf.Molecule | None, dict]:
     """Protein of an uncompressed PDB/mmCIF file with hydrogens added.
 
@@ -98,6 +98,13 @@ def protein_with_h(
     within NEAR_CUTOFF of them (the molecule is None when no residue is that
     close). Also returns what PDBFixer did: ``added_heavy_atoms`` and whether
     they were ``minimized``.
+
+    ``cropped`` says that ``src`` is already cut down to the neighbourhood of
+    the glycan (cif.crop_polymer). The chains then end where the cut was made,
+    not where the molecule does, so the terminal atoms PDBFixer would add there
+    stand for nothing; they are left out. They would also count towards
+    MAX_MINIMIZED_ATOMS and could switch off the minimisation of the atoms that
+    do matter.
     """
     if ccd_dir is None and os.environ.get(CCD_ENV):
         ccd_dir = Path(os.environ[CCD_ENV])
@@ -108,10 +115,12 @@ def protein_with_h(
     fixer.ccd_dir = ccd_dir
     fixer.removeHeterogens(keepWater=False)
     if fixer.topology.getNumAtoms() == 0:  # no polymer at all (glycan-only entry)
-        return None, {"added_heavy_atoms": 0, "minimized": True}
+        return None, {"added_heavy_atoms": 0, "minimized": True, "cropped": cropped}
     fixer.findMissingResidues()
     fixer.missingResidues = {}
     fixer.findMissingAtoms()
+    if cropped:
+        fixer.missingTerminals = {}
     fixer.addMissingAtoms()
     fixer.addMissingHydrogens(7.0)
     fits_pdb = fixer.topology.getNumAtoms() <= 99_999 and all(
@@ -134,7 +143,11 @@ def protein_with_h(
         sel = (
             sel[np.unique(pairs[:, 1])].residues.atoms & sel if len(pairs) else sel[[]]
         )
-    info = {"added_heavy_atoms": fixer.added_heavy_atoms, "minimized": fixer.minimized}
+    info = {
+        "added_heavy_atoms": fixer.added_heavy_atoms,
+        "minimized": fixer.minimized,
+        "cropped": cropped,
+    }
     if sel.n_atoms == 0:
         return None, info
     mol = sel.convert_to.rdkit()

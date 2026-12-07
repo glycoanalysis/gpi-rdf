@@ -9,6 +9,7 @@ from rdflib import RDF, Graph, Literal, URIRef
 from gpi_rdf.batch import mmcif_path, normalise, read_codes, run_batch, tcarp_codes
 from gpi_rdf.cif import (
     conformers,
+    crop_polymer,
     entity_info,
     glycan_text,
     label_to_auth_chains,
@@ -191,6 +192,32 @@ def test_polymer_text_and_chain_names():
     assert polymer_text(_site([sugar, ligand]), ents) is None
     assert label_to_auth_chains(only) == {}  # one label, one auth: OpenMM uses X
     assert label_to_auth_chains(src) == {"A": "X", "B": "X", "C": "X"}
+
+
+def test_crop_polymer():
+    """Only the residues near the glycan are handed to PDBFixer, whole, and
+    only when the structure is big enough for its annealing to be worth it."""
+    near = [[0.0, 0.0, 0.0]]
+    # residue 1 is at the glycan, residue 2 is far; CB of 1 is outside the
+    # cutoff but its residue is kept whole
+    rows = [
+        ("ATOM", "C", "CA", ".", "ALA", "A", "1", 1, "X", 0.0, 0, 0),
+        ("ATOM", "C", "CB", ".", "ALA", "A", "1", 1, "X", 9.0, 0, 0),
+        ("ATOM", "C", "CA", ".", "GLY", "A", "1", 2, "X", 50.0, 0, 0),
+    ]
+    src = _site(rows)
+    # small structures are left alone: PDBFixer is quick on them
+    assert crop_polymer(src, near, cutoff=5.0) == (src, False)
+    text, cropped = crop_polymer(src, near, cutoff=5.0, min_atoms=0)
+    assert cropped
+    assert _site_atoms(text) == [("ALA", "1", "CA"), ("ALA", "1", "CB")]
+    # a residue of another chain with the same number is its own residue
+    other = [*rows, ("ATOM", "C", "CA", ".", "SER", "B", "1", 1, "Y", 50.0, 0, 0)]
+    text, _ = crop_polymer(_site(other), near, cutoff=5.0, min_atoms=0)
+    assert _site_atoms(text) == [("ALA", "1", "CA"), ("ALA", "1", "CB")]
+    # nothing to cut, and nothing near: the text is returned as it is
+    assert crop_polymer(src, near, cutoff=100.0, min_atoms=0) == (src, False)
+    assert crop_polymer(src, [[500.0, 0, 0]], cutoff=5.0, min_atoms=0) == (src, False)
 
 
 def test_prolif_safe_removes_stereo():
