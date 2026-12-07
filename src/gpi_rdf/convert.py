@@ -358,6 +358,7 @@ def convert_entry(  # noqa: PLR0912, PLR0915
     figures: bool = True,
     glycan_glycan: bool = True,
     glycan_contacts: bool = False,
+    crop: bool = True,
 ) -> EntryResult:
     """Compute the GPI graph of one mmCIF entry. Figures are written to
     ``workdir/figures``; ``workdir`` also holds the temporary receptor files."""
@@ -462,7 +463,7 @@ def convert_entry(  # noqa: PLR0912, PLR0915
             # large model it would spend the time on atoms that are thrown away
             # again below (see cif.crop_polymer).
             positions = glycan.GetConformer().GetPositions()
-            ptext, cropped = crop_polymer(ptext, positions)
+            ptext, cropped = crop_polymer(ptext, positions) if crop else (ptext, False)
             any_cropped = any_cropped or cropped
             with tempfile.TemporaryDirectory(dir=workdir) as tmp:
                 cif_path = Path(tmp) / f"{pid}_m{model}_{alt or 'none'}.cif"
