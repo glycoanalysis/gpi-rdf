@@ -4,9 +4,17 @@
   x altloc; the interactions hang from it
 - per glycan entity: gpi:GlycanEntity with WURCS and residue-level summaries
   with frequencies over models and conformers (NMR ensembles, altlocs)
+- one gpi:InteractionEntry per PDB entry (http://glycoinfo.org/pdb/pdb_00001ax1/gpi)
+  that the glycan entities belong to, linked to TCarp's entry
 - IRIs use the extended PDB ID as TCarp does
   (http://glycoinfo.org/pdb/pdb_00001ax1/gpi/...)
-- atoms: TCarp-style atom_site IRIs https://rdf.wwpdb.org/pdb/{pid}/atom_site/{id}
+- links into wwPDB/RDF categories use TCarp's form, also with the extended ID:
+  atom_site https://rdf.wwpdb.org/pdb/{pid}/atom_site/{id}, entity
+  https://rdf.wwpdb.org/pdb/{pid}/entity/{id}. wwPDB/RDF itself writes the
+  4-character ID (…/pdb/1AX1/entity/1); GPI follows TCarp so that the two join,
+  and changes together with TCarp if TCarp changes.
+- every resource GPI mints has one dcterms:identifier and an English rdfs:label
+  (DBCLS RDFizing guidelines 1.2.2, 1.2.3)
 """
 
 from __future__ import annotations
@@ -44,6 +52,7 @@ from .figures import localise_file
 from .namespaces import (
     CC,
     CCBY,
+    DATASET,
     DCTERMS,
     FOAF,
     GLYCAN,
@@ -52,6 +61,9 @@ from .namespaces import (
     PAV,
     PROV,
     SIO,
+    SKOS,
+    TCARP,
+    VOID,
     bind,
 )
 from .protein import protein_with_h
@@ -181,6 +193,15 @@ MEASUREMENTS = {
     "plane_angle": (GPI.RingPlaneAngle, DEGREE),
     "DHA_angle": (GPI.DHAAngle, DEGREE),
     "angle": (GPI.InteractionAngle, DEGREE),
+}
+MEASUREMENT_LABELS = {
+    "distance": "interatomic distance",
+    "h_distance": "hydrogen to ring centroid distance",
+    "chpi_angle": "C-H...centroid angle",
+    "normal_angle": "ring normal offset angle",
+    "plane_angle": "angle between ring planes",
+    "DHA_angle": "donor-H...acceptor angle",
+    "angle": "other interaction angle",
 }
 FIGURE_EXCLUDE = {"VdWContact", "CHPiRing", "HBDonor", "HBAcceptor"}
 # One diagram per glycan chain (connected component), not one per conformer.
@@ -376,7 +397,8 @@ def convert_entry(  # noqa: PLR0912, PLR0915
     activity = URIRef(f"{root}/activity")
     now = dt.datetime.now(dt.timezone.utc).replace(microsecond=0)
     g.add((activity, RDF.type, PROV.Activity))
-    g.add((activity, RDFS.label, Literal(f"GPI calculation for {pid}")))
+    g.add((activity, DCTERMS.identifier, Literal(f"{pid}.gpi.activity")))
+    g.add((activity, RDFS.label, Literal(f"GPI calculation for {pid}", lang="en")))
     g.add((activity, PROV.wasAssociatedWith, SOFTWARE))
     g.add((activity, PROV.startedAtTime, Literal(now, datatype=XSD.dateTime)))
     g.add((activity, PROV.used, URIRef(f"https://files.rcsb.org/download/{short}.cif")))
@@ -396,6 +418,28 @@ def convert_entry(  # noqa: PLR0912, PLR0915
     g.add((PROLIF, RDFS.label, Literal("glycoanalysis/ProLIF")))
     g.add((PROLIF, PAV.version, Literal(prolif_version)))
 
+    # identifiers.org takes the 4-character PDB ID only (pdb_0000xxxx is a 404)
+    pdb_xref = (
+        URIRef(f"http://identifiers.org/pdb/{short}") if len(short) == 4 else None
+    )
+    # the entry: what the glycan entities of this PDB entry belong to
+    entry = URIRef(root)
+    g.add((entry, RDF.type, GPI.InteractionEntry))
+    g.add((entry, DCTERMS.identifier, Literal(f"{pid}.gpi")))
+    g.add((entry, RDFS.label, Literal(f"GPI interactions of {pid}", lang="en")))
+    g.add((entry, GPI.about_entry, tcarp_entry))
+    g.add((entry, VOID.inDataset, DATASET))
+    g.add((entry, PROV.wasGeneratedBy, activity))
+    g.add((entry, DCTERMS.license, CCBY))
+    # TCarp's entry, as TCarp describes it, so that GPI loaded on its own can
+    # still be found by PDB ID and joins TCarp when both are loaded
+    g.add((tcarp_entry, RDF.type, TCARP.TCarpEntry))
+    g.add((tcarp_entry, DCTERMS.identifier, Literal(pid)))
+    if pdb_xref is not None:
+        g.add((entry, RDFS.seeAlso, pdb_xref))
+        g.add((tcarp_entry, SKOS.altLabel, Literal(short)))
+        g.add((tcarp_entry, RDFS.seeAlso, pdb_xref))
+
     def atom(info: dict) -> URIRef:
         iri = URIRef(f"https://rdf.wwpdb.org/pdb/{pid}/atom_site/{info['id']}")
         if (iri, DCTERMS.identifier, None) not in g:
@@ -412,6 +456,7 @@ def convert_entry(  # noqa: PLR0912, PLR0915
         m = URIRef(f"{node}/{key}")
         g.add((node, SIO.SIO_000216, m))
         g.add((m, RDF.type, cls))
+        g.add((m, RDFS.label, Literal(MEASUREMENT_LABELS[key], lang="en")))
         g.add((m, SIO.SIO_000300, dec(float(value), 3)))
         g.add((m, SIO.SIO_000221, unit))
 
@@ -421,9 +466,11 @@ def convert_entry(  # noqa: PLR0912, PLR0915
             return node
         info = entities.get(eid, {})
         g.add((node, RDF.type, GPI.GlycanEntity))
-        g.add((node, RDFS.label, Literal(f"{pid} entity {eid}")))
+        g.add((node, RDFS.label, Literal(f"{pid} entity {eid}", lang="en")))
         g.add((node, DCTERMS.identifier, Literal(f"{pid}.entity.{eid}")))
-        g.add((node, GPI.has_entity, URIRef(f"https://rdf.wwpdb.org/pdb/{short}/entity/{eid}")))  # fmt: skip
+        g.add((node, DCTERMS.isPartOf, entry))
+        g.add((entry, GPI.has_glycan_entity, node))
+        g.add((node, GPI.has_entity, URIRef(f"https://rdf.wwpdb.org/pdb/{pid}/entity/{eid}")))  # fmt: skip
         g.add((node, GPI.entity_type, Literal(info.get("type", ""))))
         g.add((node, GPI.about_entry, tcarp_entry))
         if info.get("type") == "branched":
@@ -435,7 +482,8 @@ def convert_entry(  # noqa: PLR0912, PLR0915
                 w, safe=""
             )
             g.add((node, GLYCAN.has_glycan, URIRef(saccharide)))
-        g.add((node, RDFS.seeAlso, URIRef(f"http://identifiers.org/pdb/{short}")))
+        if pdb_xref is not None:
+            g.add((node, RDFS.seeAlso, pdb_xref))
         g.add((node, DCTERMS.license, CCBY))
         g.add((node, PROV.wasGeneratedBy, activity))
         return node
@@ -535,9 +583,10 @@ def convert_entry(  # noqa: PLR0912, PLR0915
                 fig = URIRef(f"{figure_base}/{pid}/{fname}")
                 figs[key] = fig
                 g.add((fig, RDF.type, GPI.InteractionFigure))
+                g.add((fig, DCTERMS.identifier, Literal(fname.removesuffix(".html"))))
                 g.add((fig, DCTERMS["format"], Literal("text/html")))
                 g.add((fig, DCTERMS.license, CCBY))
-                g.add((fig, RDFS.label, Literal(f"{pid} entity {eid} asym {asym} model {model} altloc {alt or 'none'}: 2D interaction diagram")))  # fmt: skip
+                g.add((fig, RDFS.label, Literal(f"{pid} entity {eid} asym {asym} model {model} altloc {alt or 'none'}: 2D interaction diagram", lang="en")))  # fmt: skip
 
         profiles: dict = {}
         for res_ifp, prot_mol, context_kind in results:
@@ -564,7 +613,7 @@ def convert_entry(  # noqa: PLR0912, PLR0915
                             profiles[eid, asym] = prof
                             ent = entity_node(eid)
                             g.add((prof, RDF.type, GPI.InteractionProfile))
-                            g.add((prof, RDFS.label, Literal(f"{pid} entity {eid} asym {asym} model {model} altloc {alt or 'none'}")))  # fmt: skip
+                            g.add((prof, RDFS.label, Literal(f"{pid} entity {eid} asym {asym} model {model} altloc {alt or 'none'}", lang="en")))  # fmt: skip
                             g.add((prof, DCTERMS.identifier, Literal(f"{pid}.e{eid}.{asym}.m{model}.{alt or 'none'}")))  # fmt: skip
                             g.add((prof, GPI.of_glycan_entity, ent))
                             g.add((prof, GPI.about_entry, tcarp_entry))
@@ -595,7 +644,8 @@ def convert_entry(  # noqa: PLR0912, PLR0915
                             ps[0]["auth"][0],
                             f"{ps[0]['auth'][1]}{ps[0]['icode']}",
                         )
-                        g.add((node, RDFS.label, Literal(f"{slug} {lres.name} {gch}{gnum} {ls[0]['atom']} - {pres.name} {pch}{pnum}")))  # fmt: skip
+                        g.add((node, RDFS.label, Literal(f"{slug} {lres.name} {gch}{gnum} {ls[0]['atom']} - {pres.name} {pch}{pnum}", lang="en")))  # fmt: skip
+                        g.add((node, DCTERMS.identifier, Literal(f"{pid}.e{eid}.{asym}.m{model}.{alt or 'none'}.{slug}.{lid}_{pids}")))  # fmt: skip
                         g.add((node, GPI.prolif_type, Literal(name)))
                         if role is not None:
                             g.add((node, GPI.glycan_role, role))
@@ -662,7 +712,8 @@ def convert_entry(  # noqa: PLR0912, PLR0915
         g.add((ent, GPI.has_residue_interaction, node))
         g.add((node, RDF.type, GPI.ResidueInteractionSummary))
         g.add((node, RDF.type, a["context"]))
-        g.add((node, RDFS.label, Literal(f"{a['slug']} {gn} {gch}{gnum} - {pn} {pch}{pnum}: {len(models)}/{total_models} models")))  # fmt: skip
+        g.add((node, RDFS.label, Literal(f"{a['slug']} {gn} {gch}{gnum} - {pn} {pch}{pnum}: {len(models)}/{total_models} models", lang="en")))  # fmt: skip
+        g.add((node, DCTERMS.identifier, Literal(f"{pid}.e{eid}.{asym}.{a['slug']}.{gch}.{gnum}.{gn}_{pch}.{pnum}.{pn}")))  # fmt: skip
         g.add((node, GPI.interaction_class, a["cls"]))
         g.add((node, GPI.prolif_type, Literal(name)))
         if a["role"] is not None:

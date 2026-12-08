@@ -4,7 +4,7 @@ import tarfile
 from pathlib import Path
 
 import pytest
-from rdflib import RDF, Graph, Literal, URIRef
+from rdflib import RDF, RDFS, Graph, Literal, URIRef
 
 from gpi_rdf.batch import (
     PruneStopped,
@@ -26,7 +26,7 @@ from gpi_rdf.cif import (
     polymer_text,
     prolif_safe,
 )
-from gpi_rdf.namespaces import CCBY, DCTERMS, FOAF, GPI, VOID
+from gpi_rdf.namespaces import CCBY, DCTERMS, FOAF, GPI, PROV, SKOS, TCARP, VOID
 from gpi_rdf.output import read_manifest, write_manifest
 
 DATA = Path(__file__).parent / "data"
@@ -279,6 +279,51 @@ def test_entry_1ax1(out_1ax1):
 
 
 @pytest.mark.slow
+def test_entry_links_ids_and_labels(out_1ax1):
+    """The entry node, the links to TCarp and PDB, and one identifier and one
+    English label on every resource GPI mints (DBCLS guidelines 1.2.2, 1.2.3)."""
+    out, _ = out_1ax1
+    g = load(out / "turtle" / "pdb_00001ax1.ttl.gz")
+    entry = URIRef("http://glycoinfo.org/pdb/pdb_00001ax1/gpi")
+    tcarp = URIRef("http://glycoinfo.org/pdb/pdb_00001ax1")
+    ent = URIRef("http://glycoinfo.org/pdb/pdb_00001ax1/gpi/entity/2")
+    xref = URIRef("http://identifiers.org/pdb/1AX1")
+
+    assert (entry, RDF.type, GPI.InteractionEntry) in g
+    assert (entry, GPI.about_entry, tcarp) in g
+    assert (entry, GPI.has_glycan_entity, ent) in g
+    assert (ent, DCTERMS.isPartOf, entry) in g
+    assert (entry, VOID.inDataset, URIRef("http://glycoinfo.org/gpi/dataset")) in g
+    assert (entry, RDFS.seeAlso, xref) in g
+    # the wwPDB/RDF entity in TCarp's form, so that it joins TCarp
+    assert (ent, GPI.has_entity,
+            URIRef("https://rdf.wwpdb.org/pdb/pdb_00001ax1/entity/2")) in g  # fmt: skip
+
+    # TCarp's entry as TCarp describes it: one identifier, the 4-character ID
+    # as an alternative label, and the identifiers.org link
+    assert (tcarp, RDF.type, TCARP.TCarpEntry) in g
+    assert list(g.objects(tcarp, DCTERMS.identifier)) == [Literal("pdb_00001ax1")]
+    assert list(g.objects(tcarp, SKOS.altLabel)) == [Literal("1AX1")]
+    assert (tcarp, RDFS.seeAlso, xref) in g
+
+    minted = {GPI.InteractionEntry, GPI.GlycanEntity, GPI.InteractionProfile,
+              GPI.ResidueInteractionSummary, GPI.InteractionFigure, PROV.Activity}  # fmt: skip
+    nodes = {s for c in minted for s in g.subjects(RDF.type, c)}
+    nodes |= set(g.subjects(GPI.prolif_type, None))  # interactions and summaries
+    assert len(nodes) > 50
+    ids = []
+    for s in nodes:
+        found = list(g.objects(s, DCTERMS.identifier))
+        assert len(found) == 1, (s, found)
+        ids.append(str(found[0]))
+        labels = list(g.objects(s, RDFS.label))
+        assert len(labels) == 1 and labels[0].language == "en", (s, labels)
+    assert len(ids) == len(set(ids)), "identifiers are unique within the entry"
+    for m in g.objects(None, URIRef("http://semanticscience.org/resource/SIO_000216")):
+        assert [o.language for o in g.objects(m, RDFS.label)] == ["en"], m
+
+
+@pytest.mark.slow
 def test_entry_reproducible(out_1ax1, tmp_path):
     from gpi_rdf.entry import run_entry
 
@@ -450,6 +495,9 @@ def test_batch_update_pack(repository, tmp_path):
     assert s["entries"] == 1
     assert (URIRef("http://glycoinfo.org/gpi/dataset"), VOID.triples,
             Literal(s["triples"])) in ds  # fmt: skip
+    dataset = URIRef("http://glycoinfo.org/gpi/dataset")
+    assert list(ds.objects(dataset, DCTERMS.identifier)) == [Literal("gpi")]
+    assert [o.language for o in ds.objects(dataset, RDFS.label)] == ["en"]
 
 
 def test_prune_codes():

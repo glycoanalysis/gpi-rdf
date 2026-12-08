@@ -9,6 +9,9 @@ Turtle. Vocabulary: `http://glyconavi.org/ontology/gpi#` (`gpi:`), shipped in
 ```mermaid
 graph TD
     TCARP["glyconavi:TCarpEntry<br/><i>http://glycoinfo.org/pdb/pdb_00001ax1</i>"]
+    ENTRY["gpi:InteractionEntry<br/>the glycan interactions of one PDB entry<br/><i>…/pdb_00001ax1/gpi</i>"]
+    PDB["identifiers.org<br/><i>http://identifiers.org/pdb/1AX1</i>"]
+    WWENT["wwPDB entity (TCarp's form)<br/><i>https://rdf.wwpdb.org/pdb/pdb_00001ax1/entity/2</i>"]
     ENTITY["gpi:GlycanEntity<br/>one saccharide entity of the entry<br/><i>…/gpi/entity/2</i>"]
     PROFILE["gpi:InteractionProfile<br/>one copy, one model, one altloc<br/><i>…/entity/2/asym/B/model/1/alt/none</i>"]
     INT["gpi:NoncovalentInteraction<br/>+ one gpi:InteractionContext<br/><i>…/interaction/hbond-donor/1879_1893</i>"]
@@ -19,7 +22,13 @@ graph TD
     CC["wwPDB chemical component<br/><i>https://rdf.wwpdb.org/cc/NAG</i>"]
     ACT["prov:Activity<br/>software, version, parameters"]
 
+    ENTRY -->|gpi:about_entry| TCARP
+    ENTRY -->|gpi:has_glycan_entity| ENTITY
+    ENTITY -->|dcterms:isPartOf| ENTRY
+    ENTRY -->|rdfs:seeAlso| PDB
+    TCARP -->|rdfs:seeAlso| PDB
     ENTITY -->|gpi:about_entry| TCARP
+    ENTITY -->|gpi:has_entity| WWENT
     PROFILE -->|gpi:of_glycan_entity| ENTITY
     PROFILE -->|gpi:has_interaction| INT
     PROFILE -->|foaf:depiction| FIG
@@ -76,7 +85,8 @@ An instance therefore reads:
 ```turtle
 <…/entity/2/asym/B/model/1/alt/none/interaction/hbond-implicit-donor/1879_1893>
     a gpi:HydrogenBond , gpi:AdjacentResidueInteraction ;
-    rdfs:label "hbond-implicit-donor NAG B2 O3 - BMA B3 O5" ;
+    dcterms:identifier "pdb_00001ax1.e2.B.m1.none.hbond-implicit-donor.1879_1893" ;
+    rdfs:label "hbond-implicit-donor NAG B2 O3 - BMA B3 O5"@en ;
     gpi:prolif_type "ImplicitHBDonor" ;
     gpi:glycan_atom          <https://rdf.wwpdb.org/pdb/pdb_00001ax1/atom_site/1879> ;
     gpi:partner_atom         <https://rdf.wwpdb.org/pdb/pdb_00001ax1/atom_site/1893> ;
@@ -86,10 +96,44 @@ An instance therefore reads:
     gpi:glycan_comp  ccrdf:NAG ;   gpi:partner_comp ccrdf:BMA ;
     gpi:glycan_auth_asym_id "B" ;  gpi:partner_auth_asym_id "B" ;
     gpi:glycan_auth_seq_id  "2" ;  gpi:partner_auth_seq_id  "3" ;
-    sio:SIO_000216 [ a gpi:InteratomicDistance ;
+    sio:SIO_000216 [ a gpi:InteratomicDistance ; rdfs:label "interatomic distance"@en ;
                      sio:SIO_000300 2.582 ; sio:SIO_000221 obo:UO_0000019 ] ;
     dcterms:license <http://creativecommons.org/licenses/by/4.0/> .
 ```
+
+## The entry and its links
+
+Each PDB entry with interactions has one `gpi:InteractionEntry`. GPI also
+repeats what TCarp says about its own entry, so that the GPI graph loaded on its
+own can be found by PDB ID and joins TCarp when both are loaded:
+
+```turtle
+<http://glycoinfo.org/pdb/pdb_00001ax1/gpi>
+    a gpi:InteractionEntry ;
+    dcterms:identifier "pdb_00001ax1.gpi" ;
+    rdfs:label "GPI interactions of pdb_00001ax1"@en ;
+    gpi:about_entry <http://glycoinfo.org/pdb/pdb_00001ax1> ;
+    gpi:has_glycan_entity <http://glycoinfo.org/pdb/pdb_00001ax1/gpi/entity/2> ;
+    rdfs:seeAlso <http://identifiers.org/pdb/1AX1> ;
+    void:inDataset <http://glycoinfo.org/gpi/dataset> .
+
+<http://glycoinfo.org/pdb/pdb_00001ax1>
+    a tcarp:TCarpEntry ;
+    dcterms:identifier "pdb_00001ax1" ;
+    skos:altLabel "1AX1" ;
+    rdfs:seeAlso <http://identifiers.org/pdb/1AX1> .
+```
+
+Every resource GPI mints -- entry, glycan entity, profile, interaction,
+residue summary, figure, activity -- has exactly one `dcterms:identifier` and
+one English `rdfs:label` (DBCLS RDFizing guidelines 1.2.2 and 1.2.3); the
+4-character PDB ID is a `skos:altLabel`, not a second identifier.
+
+Links into wwPDB/RDF (`gpi:has_entity`, the atoms) use the form TCarp uses,
+with the extended ID (`https://rdf.wwpdb.org/pdb/pdb_00001ax1/entity/2`), so
+that GPI and TCarp join. wwPDB/RDF itself writes the 4-character ID
+(`https://rdf.wwpdb.org/pdb/1AX1/entity/2`); GPI will follow TCarp if TCarp
+changes its form.
 
 ## The two sides
 

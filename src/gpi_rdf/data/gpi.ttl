@@ -30,11 +30,16 @@
     owl:versionInfo "0.3.0-draft" ;
     dcterms:title "GlycoNAVI glycan interaction (GPI) ontology"@en ;
     dcterms:created "2026-11-30"^^xsd:date ;
-    dcterms:modified "2026-12-04"^^xsd:date ;
+    dcterms:modified "2026-12-08"^^xsd:date ;
     dcterms:license <http://creativecommons.org/publicdomain/zero/1.0/> ;
     rdfs:comment "Typed, geometry-based non-covalent interactions of glycans in PDB structures -- with protein residues, with metal ions and with other saccharide residues -- computed for every glycan copy, model and alternate conformer."@en .
 
 # ================================================================= classes
+gpi:InteractionEntry a owl:Class ;
+    rdfs:subClassOf prov:Entity ;
+    rdfs:label "glycan interaction entry"@en ;
+    rdfs:comment "The glycan interactions of one PDB entry (http://glycoinfo.org/pdb/{extended PDB ID}/gpi): the glycan entities of the entry belong to it, and it links to the GlycoNAVI TCarp entry with gpi:about_entry."@en .
+
 gpi:GlycanEntity a owl:Class ;
     rdfs:label "glycan entity"@en ;
     rdfs:comment "A saccharide entity of a PDB entry (branched or non-polymer), the primary key for glycans. Carries its WURCS and residue-level interaction summaries."@en .
@@ -153,8 +158,11 @@ gpi:of_glycan_entity a owl:ObjectProperty ; rdfs:domain gpi:InteractionProfile ;
 gpi:has_interaction a owl:ObjectProperty ; rdfs:domain gpi:InteractionProfile ; rdfs:range gpi:NoncovalentInteraction .
 gpi:has_residue_interaction a owl:ObjectProperty ; rdfs:domain gpi:GlycanEntity ; rdfs:range gpi:ResidueInteractionSummary .
 gpi:has_instance a owl:ObjectProperty ; rdfs:domain gpi:ResidueInteractionSummary ; rdfs:range gpi:NoncovalentInteraction .
+gpi:has_glycan_entity a owl:ObjectProperty ; rdfs:domain gpi:InteractionEntry ; rdfs:range gpi:GlycanEntity ;
+    rdfs:label "has glycan entity"@en ;
+    rdfs:comment "A glycan entity of the entry that has interactions. The entity points back with dcterms:isPartOf."@en .
 gpi:has_entity a owl:ObjectProperty ; rdfs:domain gpi:GlycanEntity ;
-    rdfs:comment "wwPDB/RDF entity (https://rdf.wwpdb.org/pdb/{PDBID}/entity/{entity_id})."@en .
+    rdfs:comment "The entity in wwPDB/RDF's namespace, in the form GlycoNAVI TCarp uses (https://rdf.wwpdb.org/pdb/{extended PDB ID}/entity/{entity_id}), so that it joins TCarp. wwPDB/RDF itself writes the 4-character ID (https://rdf.wwpdb.org/pdb/{PDBID}/entity/{entity_id}); this follows TCarp if TCarp changes."@en .
 gpi:about_entry a owl:ObjectProperty ;
     rdfs:comment "GlycoNAVI TCarp entry (glyconavi:TCarpEntry, http://glycoinfo.org/pdb/{extended PDB ID})."@en .
 gpi:about_branch_entry a owl:ObjectProperty ; rdfs:domain gpi:GlycanEntity ;
