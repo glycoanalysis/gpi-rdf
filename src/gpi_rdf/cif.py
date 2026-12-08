@@ -8,6 +8,7 @@ from collections.abc import Iterator
 
 import numpy as np
 import prolif as plf
+from MDAnalysis.lib.distances import capped_distance
 from prolif.io.glycan import _CIF_TOKEN, SACCHARIDE_RESNAMES, _cif_loop
 from rdkit import Chem
 from rdkit.Geometry import Point3D
@@ -18,6 +19,15 @@ _MISSING = {".", "?"}
 OVERLAP = 0.5  # Å, atoms closer than this stand for the same atom
 BOND_TOLERANCE = 0.45  # Å over the sum of covalent radii, as prolif.io.glycan
 UNKNOWN_COMP = "UNL"  # stands in for saccharides that are part of a polymer
+# Residues further than this (A) from the glycan are left out of the text handed
+# to PDBFixer. Its repair of missing heavy atoms anneals the whole structure, so
+# on a large model most of that time places atoms that protein_with_h then
+# throws away (it keeps NEAR_CUTOFF = 12 A of the glycan). The margin over that
+# cutoff keeps the cut faces, and the terminal atoms PDBFixer would add there,
+# out of the part that reaches ProLIF (its longest distance is 6.5 A).
+CROP_CUTOFF = 20.0
+# Below this many atoms the annealing is quick and cutting only adds risk.
+CROP_MIN_ATOMS = 10_000
 
 
 def pdb_ids(text: str) -> tuple[str, str]:
@@ -249,6 +259,43 @@ def polymer_text(text: str, entities: dict) -> str | None:
     if not kept:
         return None
     return "\n".join(lines[:r0] + kept + lines[r1:]) + "\n"
+
+
+def crop_polymer(
+    text: str, near, cutoff: float = CROP_CUTOFF, min_atoms: int = CROP_MIN_ATOMS
+) -> tuple[str, bool]:
+    """mmCIF text with only the residues within ``cutoff`` of ``near`` (N x 3
+    coordinates, e.g. of the glycan), and whether anything was left out.
+
+    Whole residues are kept, so no residue is handed to PDBFixer in pieces.
+    Text with fewer than ``min_atoms`` atoms is returned unchanged: PDBFixer is
+    quick on it and a cut chain is a risk without a gain. The text is also
+    returned unchanged when nothing is near (the caller then sees the whole
+    structure, as before) or when every residue is within the cutoff.
+    """
+    lines, r0, r1, cols = _atom_site_block(text)
+    if r1 - r0 < min_atoms:
+        return text, False
+    c = {k: i for i, k in enumerate(cols)}
+    rows = [_tokens(lines[k]) for k in range(r0, r1)]
+    xyz = np.array(
+        [[float(r[c[f"Cartn_{x}"]]) for x in "xyz"] for r in rows], dtype=np.float32
+    )
+    keys = [
+        (r[c["auth_asym_id"]], r[c["auth_seq_id"]], r[c["pdbx_PDB_ins_code"]])
+        for r in rows
+    ]
+    pairs = capped_distance(
+        np.asarray(near, dtype=np.float32), xyz, cutoff, box=None,
+        return_distances=False,
+    )  # fmt: skip
+    if not len(pairs):
+        return text, False
+    close = {keys[i] for i in np.unique(pairs[:, 1])}
+    kept = [lines[r0 + n] for n in range(len(rows)) if keys[n] in close]
+    if len(kept) == len(rows):
+        return text, False
+    return "\n".join(lines[:r0] + kept + lines[r1:]) + "\n", True
 
 
 def atom_site_index(text: str) -> dict:

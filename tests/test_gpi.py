@@ -6,9 +6,19 @@ from pathlib import Path
 import pytest
 from rdflib import RDF, Graph, Literal, URIRef
 
-from gpi_rdf.batch import mmcif_path, normalise, read_codes, run_batch, tcarp_codes
+from gpi_rdf.batch import (
+    PruneStopped,
+    mmcif_path,
+    normalise,
+    pid_of,
+    prune_codes,
+    read_codes,
+    run_batch,
+    tcarp_codes,
+)
 from gpi_rdf.cif import (
     conformers,
+    crop_polymer,
     entity_info,
     glycan_text,
     label_to_auth_chains,
@@ -17,7 +27,7 @@ from gpi_rdf.cif import (
     prolif_safe,
 )
 from gpi_rdf.namespaces import CCBY, DCTERMS, FOAF, GPI, VOID
-from gpi_rdf.output import read_manifest
+from gpi_rdf.output import read_manifest, write_manifest
 
 DATA = Path(__file__).parent / "data"
 
@@ -191,6 +201,32 @@ def test_polymer_text_and_chain_names():
     assert polymer_text(_site([sugar, ligand]), ents) is None
     assert label_to_auth_chains(only) == {}  # one label, one auth: OpenMM uses X
     assert label_to_auth_chains(src) == {"A": "X", "B": "X", "C": "X"}
+
+
+def test_crop_polymer():
+    """Only the residues near the glycan are handed to PDBFixer, whole, and
+    only when the structure is big enough for its annealing to be worth it."""
+    near = [[0.0, 0.0, 0.0]]
+    # residue 1 is at the glycan, residue 2 is far; CB of 1 is outside the
+    # cutoff but its residue is kept whole
+    rows = [
+        ("ATOM", "C", "CA", ".", "ALA", "A", "1", 1, "X", 0.0, 0, 0),
+        ("ATOM", "C", "CB", ".", "ALA", "A", "1", 1, "X", 9.0, 0, 0),
+        ("ATOM", "C", "CA", ".", "GLY", "A", "1", 2, "X", 50.0, 0, 0),
+    ]
+    src = _site(rows)
+    # small structures are left alone: PDBFixer is quick on them
+    assert crop_polymer(src, near, cutoff=5.0) == (src, False)
+    text, cropped = crop_polymer(src, near, cutoff=5.0, min_atoms=0)
+    assert cropped
+    assert _site_atoms(text) == [("ALA", "1", "CA"), ("ALA", "1", "CB")]
+    # a residue of another chain with the same number is its own residue
+    other = [*rows, ("ATOM", "C", "CA", ".", "SER", "B", "1", 1, "Y", 50.0, 0, 0)]
+    text, _ = crop_polymer(_site(other), near, cutoff=5.0, min_atoms=0)
+    assert _site_atoms(text) == [("ALA", "1", "CA"), ("ALA", "1", "CB")]
+    # nothing to cut, and nothing near: the text is returned as it is
+    assert crop_polymer(src, near, cutoff=100.0, min_atoms=0) == (src, False)
+    assert crop_polymer(src, [[500.0, 0, 0]], cutoff=5.0, min_atoms=0) == (src, False)
 
 
 def test_prolif_safe_removes_stereo():
@@ -414,6 +450,96 @@ def test_batch_update_pack(repository, tmp_path):
     assert s["entries"] == 1
     assert (URIRef("http://glycoinfo.org/gpi/dataset"), VOID.triples,
             Literal(s["triples"])) in ds  # fmt: skip
+
+
+def test_prune_codes():
+    """The entries TCarp no longer has, unless that is so many that TCarp's
+    output is more likely missing than the entries gone."""
+    manifest = {pid_of(c): {} for c in ("1aaa", "1aab", "1aac")}
+    assert prune_codes(manifest, {"1aaa", "1aab", "1aac"}) == []
+    assert prune_codes(manifest, {"1aaa", "1aab"}, max_rate=0.5) == ["1aac"]
+    with pytest.raises(PruneStopped):  # one of three is over the share
+        prune_codes(manifest, {"1aaa", "1aab"})
+    with pytest.raises(PruneStopped):  # TCarp has nothing at all
+        prune_codes(manifest, set(), max_rate=1.0)
+    assert prune_codes({}, set()) == []
+
+
+def test_batch_update_prune(tmp_path):
+    """--prune with --mode update keeps what TCarp has, not only the entries of
+    the week, and stops instead of emptying the output when TCarp's is gone."""
+    codes = [f"9{i:03d}" for i in range(40)]
+    repo = tmp_path / "repo"
+    tcarp = repo / "out" / "turtle"
+    tcarp.mkdir(parents=True)
+    for c in codes[1:]:  # TCarp dropped the first: revised, no glycan any more
+        (tcarp / f"{pid_of(c)}.ttl.gz").write_bytes(b"")
+    out = tmp_path / "gpi"
+    (out / "turtle").mkdir(parents=True)
+    for c in codes:
+        (out / "turtle" / f"{pid_of(c)}.ttl.gz").write_bytes(b"old")
+    write_manifest(out, {pid_of(c): {"pid": pid_of(c), "status": "ok"} for c in codes})
+    quiet = {"jobs": 1, "log": lambda *_: None}
+
+    # without --prune a week with nothing added or modified changes nothing
+    assert run_batch(repo, out, mode="update", **quiet) == {}
+    assert len(list((out / "turtle").iterdir())) == 40
+
+    # with it, the entry TCarp dropped goes, and only that one
+    assert run_batch(repo, out, mode="update", prune=True, **quiet) == {"removed": 1}
+    assert not (out / "turtle" / f"{pid_of(codes[0])}.ttl.gz").exists()
+    assert len(list((out / "turtle").iterdir())) == 39
+    assert set(read_manifest(out)) == {pid_of(c) for c in codes[1:]}
+
+    # TCarp's output missing: stop before removing anything
+    shutil.rmtree(tcarp)
+    tcarp.mkdir()
+    with pytest.raises(PruneStopped):
+        run_batch(repo, out, mode="update", prune=True, **quiet)
+    assert len(list((out / "turtle").iterdir())) == 39
+    assert len(read_manifest(out)) == 39
+
+
+def test_crop_after(tmp_path, monkeypatch):
+    """An entry still running after --crop-after is converted again with --crop,
+    so only entries that would otherwise be thrown away change."""
+    import gpi_rdf.batch as b
+
+    calls, seconds = [], []
+
+    def fake(cif, out, timeout, extra, env):
+        calls.append((timeout, list(extra)))
+        secs = seconds.pop(0)
+        if secs > timeout:
+            return {"status": "timeout", "seconds": timeout, "message": "over"}
+        return {"status": "ok", "seconds": secs}
+
+    monkeypatch.setattr(b, "_attempt", fake)
+    cif = tmp_path / "x.cif"
+
+    seconds[:] = [900, 40]  # too slow whole, quick once cut
+    row = b._run_one(cif, tmp_path, 1000, [], crop_after=300)
+    assert row["status"] == "ok"
+    assert calls == [(300, []), (700, ["--crop"])]
+    # the abandoned attempt is paid for, so the manifest says what it cost
+    assert row["seconds"] == 340
+
+    # an entry that converts inside the limit is never cut
+    calls.clear()
+    seconds[:] = [10]
+    assert b._run_one(cif, tmp_path, 1000, [], crop_after=300) == {
+        "status": "ok",
+        "seconds": 10,
+    }
+    assert calls == [(300, [])]
+
+    # without a limit to react to, or with --crop already asked for, one attempt
+    calls.clear()
+    seconds[:] = [10, 10, 10]
+    b._run_one(cif, tmp_path, 1000, [], crop_after=0)
+    b._run_one(cif, tmp_path, 200, [], crop_after=300)
+    b._run_one(cif, tmp_path, 1000, ["--crop"], crop_after=300)
+    assert calls == [(1000, []), (200, []), (1000, ["--crop"])]
 
 
 @pytest.mark.slow

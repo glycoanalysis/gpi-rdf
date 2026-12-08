@@ -36,6 +36,7 @@ def run_entry(
     figures: bool = True,
     glycan_glycan: bool = True,
     glycan_contacts: bool = False,
+    crop: bool = False,
 ) -> dict:
     """Convert one mmCIF file and place the result under ``out``.
 
@@ -55,6 +56,7 @@ def run_entry(
             figures=figures,
             glycan_glycan=glycan_glycan,
             glycan_contacts=glycan_contacts,
+            crop=crop,
         )
         row = {
             "pid": res.pid,

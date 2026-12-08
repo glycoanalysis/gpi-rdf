@@ -28,6 +28,31 @@ from .output import MANIFEST_FIELDS, read_manifest, remove_entry, write_manifest
 
 _CODE = re.compile(r"^(?:pdb_0000)?([0-9][0-9a-z]{3})$")
 DONE = {"ok", "no-interaction", "no-glycan"}
+# An entry still running after this many seconds is abandoned and converted
+# again with --crop (cif.crop_polymer). Cutting the protein down to the glycan's
+# neighbourhood turns an hour into twenty seconds on the structures where
+# PDBFixer's annealing is the cost, but it also moves the protein's rotatable
+# hydrogens a little, so a handful of hydrogen bonds differ. Measured on 20
+# entries, no other kind of interaction changed and no partner was lost.
+#
+# Nothing predicts which entries it helps: among those 20 the wins were at
+# 12k-30k atoms while 49k, 69k and 257k atom structures gained nothing, and the
+# 229 entries that have timed out so far run from 198 to 2.28 M atoms. So the
+# decision is not taken from the structure but from the clock: an entry that
+# converts inside the limit is left exactly as it was before this existed, and
+# only one that would otherwise be thrown away is cut.
+CROP_AFTER = 300
+# --prune removes every entry TCarp no longer has, so it judges against the
+# whole of TCarp's output, not against the entries of this run. If that output
+# is missing -- an unmounted volume, a TCarp run that stopped halfway -- every
+# entry looks gone and the whole dataset would be removed. Ordinary weeks remove
+# a handful (an entry made obsolete, or revised so that it has no glycan any
+# more), so above this share of the manifest the batch stops instead.
+MAX_PRUNE_RATE = 0.05
+
+
+class PruneStopped(RuntimeError):
+    """--prune would have removed too much; nothing was removed."""
 
 
 def normalise(code: str) -> str | None:
@@ -71,6 +96,25 @@ def pid_of(code: str) -> str:
     return f"pdb_0000{code}"
 
 
+def prune_codes(
+    manifest: dict, have: set[str], max_rate: float = MAX_PRUNE_RATE
+) -> list[str]:
+    """Codes of the manifest's entries that TCarp (``have``) no longer has.
+
+    Raises PruneStopped instead of returning more than ``max_rate`` of the
+    manifest, or anything at all when TCarp has nothing: that is TCarp's output
+    gone missing, not entries gone from the PDB (see MAX_PRUNE_RATE).
+    """
+    gone = sorted(c for p in manifest if (c := normalise(p)) and c not in have)
+    if gone and (not have or len(gone) > max_rate * len(manifest)):
+        raise PruneStopped(
+            f"--prune would remove {len(gone)} of {len(manifest)} entries while "
+            f"TCarp has {len(have)}; stopped in case TCarp's out/turtle is missing "
+            f"(check it, or raise --max-prune-rate)"
+        )
+    return gone
+
+
 # The first word of the line that names the exception. RDKit and OpenMM raise
 # through Boost and print the useful part ("Element 'D' not found") on the lines
 # AFTER it, ending in "RDKIT:" and "BOOST:"; taking the last line alone left
@@ -96,17 +140,10 @@ def error_message(stderr: str, limit: int = 300) -> str:
     return " ".join(picked)[:limit]
 
 
-def _run_one(
-    cif: Path, out: Path, timeout: int, extra: list[str], ccd: Path | None = None
-) -> dict:
+def _attempt(cif: Path, out: Path, timeout: int, extra: list[str], env: dict) -> dict:
+    """One ``gpi-rdf entry`` process, as a manifest row."""
     cmd = [sys.executable, "-m", "gpi_rdf", "entry", str(cif), "--out", str(out), "--json", *extra]  # fmt: skip
     t0 = time.monotonic()
-    # one CPU thread per entry: the batch parallelises over entries, so OpenMM,
-    # BLAS and RDKit must not each start a thread per core as well
-    env = {**os.environ, "OPENMM_CPU_THREADS": "1", "OMP_NUM_THREADS": "1",
-           "OPENBLAS_NUM_THREADS": "1", "MKL_NUM_THREADS": "1"}  # fmt: skip
-    if ccd is not None:
-        env["GPI_CCD_DIR"] = str(ccd)
     try:
         p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, check=False, env=env)  # fmt: skip
     except subprocess.TimeoutExpired:
@@ -116,6 +153,35 @@ def _run_one(
         return json.loads(lines[-1])
     msg = error_message(p.stderr) or f"exit {p.returncode}"
     return {"status": "failed", "message": msg, "seconds": round(time.monotonic() - t0, 1)}  # fmt: skip
+
+
+def _run_one(
+    cif: Path,
+    out: Path,
+    timeout: int,
+    extra: list[str],
+    ccd: Path | None = None,
+    crop_after: int = 0,
+) -> dict:
+    """One entry, converted again with --crop if it is still running after
+    ``crop_after`` seconds (see CROP_AFTER). The seconds of a converted-again
+    entry include the abandoned attempt, so the manifest says what it cost."""
+    # one CPU thread per entry: the batch parallelises over entries, so OpenMM,
+    # BLAS and RDKit must not each start a thread per core as well
+    env = {**os.environ, "OPENMM_CPU_THREADS": "1", "OMP_NUM_THREADS": "1",
+           "OPENBLAS_NUM_THREADS": "1", "MKL_NUM_THREADS": "1"}  # fmt: skip
+    if ccd is not None:
+        env["GPI_CCD_DIR"] = str(ccd)
+    if not (0 < crop_after < timeout) or "--crop" in extra:
+        return _attempt(cif, out, timeout, extra, env)
+    row = _attempt(cif, out, crop_after, extra, env)
+    if row["status"] != "timeout":
+        return row
+    row = _attempt(cif, out, timeout - crop_after, [*extra, "--crop"], env)
+    row["seconds"] = round(float(row.get("seconds", 0)) + crop_after, 1)
+    if row["status"] == "timeout":
+        row["message"] = f"over {timeout} s"
+    return row
 
 
 def run_batch(  # noqa: PLR0912, PLR0913, PLR0915
@@ -132,9 +198,11 @@ def run_batch(  # noqa: PLR0912, PLR0913, PLR0915
     # does convert is thrown away instead. Raising it is paid for only by the
     # entries that fail anyway, one process of the pool each.
     timeout: int = 3600,
+    crop_after: int = CROP_AFTER,
     tcarp_filter: bool = True,
     skip_done: bool = False,
     prune: bool = False,
+    max_prune_rate: float = MAX_PRUNE_RATE,
     extra: list[str] | None = None,
     log=print,
 ) -> dict:
@@ -170,9 +238,10 @@ def run_batch(  # noqa: PLR0912, PLR0913, PLR0915
             have = tcarp_codes(repo)
             codes = [c for c in codes if c in have]
         targets = [(c, mmcif_path(repo, c)) for c in codes if c not in set(obsolete)]
-        if prune and mode == "all":
-            keep = {pid_of(c) for c in codes}
-            obsolete += [p[-4:] for p in manifest if p not in keep]
+        # with --mode update the entries of this run are only the week's added
+        # and modified ones, so what to keep comes from TCarp's whole output
+        if prune and mode in ("update", "all"):
+            obsolete += prune_codes(manifest, tcarp_codes(repo), max_prune_rate)
 
     for code in dict.fromkeys(obsolete):
         pid = pid_of(code)
@@ -193,7 +262,9 @@ def run_batch(  # noqa: PLR0912, PLR0913, PLR0915
         ]
     # TCarpRDF's split CCD (mmcif/cc/{X}/{CODE}.cif): no downloads from RCSB
     ccd = repo / "mmcif" / "cc" if repo and (repo / "mmcif" / "cc").is_dir() else None
-    log(f"{len(targets)} entries to process with {jobs} jobs (timeout {timeout} s)")
+    crop_after = crop_after if 0 < crop_after < timeout else 0
+    log(f"{len(targets)} entries to process with {jobs} jobs (timeout {timeout} s"
+        + (f", crop after {crop_after} s)" if crop_after else ")"))  # fmt: skip
 
     # ---- run
     install_vis(out / "figures")
@@ -222,7 +293,7 @@ def run_batch(  # noqa: PLR0912, PLR0913, PLR0915
             record(c, {"status": "no-mmcif", "message": "mmCIF file not found"})
         with ThreadPoolExecutor(max_workers=jobs) as pool:
             futures = {
-                pool.submit(_run_one, p, out, timeout, extra or [], ccd): c
+                pool.submit(_run_one, p, out, timeout, extra or [], ccd, crop_after): c
                 for c, p in targets
                 if p is not None
             }

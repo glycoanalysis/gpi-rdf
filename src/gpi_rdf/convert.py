@@ -32,6 +32,7 @@ from .cif import (
     atom_key,
     atom_site_index,
     conformers,
+    crop_polymer,
     entity_info,
     glycan_text,
     ions_molecule,
@@ -357,6 +358,7 @@ def convert_entry(  # noqa: PLR0912, PLR0915
     figures: bool = True,
     glycan_glycan: bool = True,
     glycan_contacts: bool = False,
+    crop: bool = False,
 ) -> EntryResult:
     """Compute the GPI graph of one mmCIF entry. Figures are written to
     ``workdir/figures``; ``workdir`` also holds the temporary receptor files."""
@@ -444,6 +446,7 @@ def convert_entry(  # noqa: PLR0912, PLR0915
     agg: dict = {}
     copies: dict = {}  # (eid, asym) -> set of (model, alt)
     added, unminimized = 0, False  # PDBFixer heavy atoms (see protein.py)
+    any_cropped = False  # the protein was cut down to the glycan's neighbourhood
     for model, alt, ctext in conformers(text, max_models):
         index = atom_site_index(ctext)
         try:
@@ -455,11 +458,18 @@ def convert_entry(  # noqa: PLR0912, PLR0915
         if ptext is None:  # glycan-only entry
             protein, fixed = None, {"added_heavy_atoms": 0, "minimized": True}
         else:
+            # Cut the protein down to the glycan's neighbourhood before PDBFixer
+            # repairs it: its annealing covers the whole structure, so on a
+            # large model it would spend the time on atoms that are thrown away
+            # again below (see cif.crop_polymer).
+            positions = glycan.GetConformer().GetPositions()
+            ptext, cropped = crop_polymer(ptext, positions) if crop else (ptext, False)
+            any_cropped = any_cropped or cropped
             with tempfile.TemporaryDirectory(dir=workdir) as tmp:
                 cif_path = Path(tmp) / f"{pid}_m{model}_{alt or 'none'}.cif"
                 cif_path.write_text(ptext)
                 protein, fixed = protein_with_h(
-                    cif_path, Path(tmp), near=glycan.GetConformer().GetPositions()
+                    cif_path, Path(tmp), near=positions, cropped=cropped
                 )
         added = max(added, fixed["added_heavy_atoms"])
         unminimized = unminimized or not fixed["minimized"]
@@ -636,6 +646,7 @@ def convert_entry(  # noqa: PLR0912, PLR0915
 
     params["added_heavy_atoms"] = added
     params["added_atoms_minimized"] = not unminimized
+    params["protein_cropped"] = any_cropped
     g.add((activity, GPI.parameters, Literal(json.dumps(params))))
 
     # residue-level summaries with frequencies over models / conformers
