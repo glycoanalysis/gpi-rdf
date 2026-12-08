@@ -443,6 +443,48 @@ def test_batch_update_pack(repository, tmp_path):
             Literal(s["triples"])) in ds  # fmt: skip
 
 
+def test_crop_after(tmp_path, monkeypatch):
+    """An entry still running after --crop-after is converted again with --crop,
+    so only entries that would otherwise be thrown away change."""
+    import gpi_rdf.batch as b
+
+    calls, seconds = [], []
+
+    def fake(cif, out, timeout, extra, env):
+        calls.append((timeout, list(extra)))
+        secs = seconds.pop(0)
+        if secs > timeout:
+            return {"status": "timeout", "seconds": timeout, "message": "over"}
+        return {"status": "ok", "seconds": secs}
+
+    monkeypatch.setattr(b, "_attempt", fake)
+    cif = tmp_path / "x.cif"
+
+    seconds[:] = [900, 40]  # too slow whole, quick once cut
+    row = b._run_one(cif, tmp_path, 1000, [], crop_after=300)
+    assert row["status"] == "ok"
+    assert calls == [(300, []), (700, ["--crop"])]
+    # the abandoned attempt is paid for, so the manifest says what it cost
+    assert row["seconds"] == 340
+
+    # an entry that converts inside the limit is never cut
+    calls.clear()
+    seconds[:] = [10]
+    assert b._run_one(cif, tmp_path, 1000, [], crop_after=300) == {
+        "status": "ok",
+        "seconds": 10,
+    }
+    assert calls == [(300, [])]
+
+    # without a limit to react to, or with --crop already asked for, one attempt
+    calls.clear()
+    seconds[:] = [10, 10, 10]
+    b._run_one(cif, tmp_path, 1000, [], crop_after=0)
+    b._run_one(cif, tmp_path, 200, [], crop_after=300)
+    b._run_one(cif, tmp_path, 1000, ["--crop"], crop_after=300)
+    assert calls == [(1000, []), (200, []), (1000, ["--crop"])]
+
+
 @pytest.mark.slow
 def test_batch_failure_is_logged(tmp_path):
     bad = tmp_path / "0bad.cif"

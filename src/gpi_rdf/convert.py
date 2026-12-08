@@ -358,7 +358,7 @@ def convert_entry(  # noqa: PLR0912, PLR0915
     figures: bool = True,
     glycan_glycan: bool = True,
     glycan_contacts: bool = False,
-    crop: bool = True,
+    crop: bool = False,
 ) -> EntryResult:
     """Compute the GPI graph of one mmCIF entry. Figures are written to
     ``workdir/figures``; ``workdir`` also holds the temporary receptor files."""

@@ -28,6 +28,20 @@ from .output import MANIFEST_FIELDS, read_manifest, remove_entry, write_manifest
 
 _CODE = re.compile(r"^(?:pdb_0000)?([0-9][0-9a-z]{3})$")
 DONE = {"ok", "no-interaction", "no-glycan"}
+# An entry still running after this many seconds is abandoned and converted
+# again with --crop (cif.crop_polymer). Cutting the protein down to the glycan's
+# neighbourhood turns an hour into twenty seconds on the structures where
+# PDBFixer's annealing is the cost, but it also moves the protein's rotatable
+# hydrogens a little, so a handful of hydrogen bonds differ. Measured on 20
+# entries, no other kind of interaction changed and no partner was lost.
+#
+# Nothing predicts which entries it helps: among those 20 the wins were at
+# 12k-30k atoms while 49k, 69k and 257k atom structures gained nothing, and the
+# 229 entries that have timed out so far run from 198 to 2.28 M atoms. So the
+# decision is not taken from the structure but from the clock: an entry that
+# converts inside the limit is left exactly as it was before this existed, and
+# only one that would otherwise be thrown away is cut.
+CROP_AFTER = 300
 
 
 def normalise(code: str) -> str | None:
@@ -96,17 +110,10 @@ def error_message(stderr: str, limit: int = 300) -> str:
     return " ".join(picked)[:limit]
 
 
-def _run_one(
-    cif: Path, out: Path, timeout: int, extra: list[str], ccd: Path | None = None
-) -> dict:
+def _attempt(cif: Path, out: Path, timeout: int, extra: list[str], env: dict) -> dict:
+    """One ``gpi-rdf entry`` process, as a manifest row."""
     cmd = [sys.executable, "-m", "gpi_rdf", "entry", str(cif), "--out", str(out), "--json", *extra]  # fmt: skip
     t0 = time.monotonic()
-    # one CPU thread per entry: the batch parallelises over entries, so OpenMM,
-    # BLAS and RDKit must not each start a thread per core as well
-    env = {**os.environ, "OPENMM_CPU_THREADS": "1", "OMP_NUM_THREADS": "1",
-           "OPENBLAS_NUM_THREADS": "1", "MKL_NUM_THREADS": "1"}  # fmt: skip
-    if ccd is not None:
-        env["GPI_CCD_DIR"] = str(ccd)
     try:
         p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, check=False, env=env)  # fmt: skip
     except subprocess.TimeoutExpired:
@@ -116,6 +123,35 @@ def _run_one(
         return json.loads(lines[-1])
     msg = error_message(p.stderr) or f"exit {p.returncode}"
     return {"status": "failed", "message": msg, "seconds": round(time.monotonic() - t0, 1)}  # fmt: skip
+
+
+def _run_one(
+    cif: Path,
+    out: Path,
+    timeout: int,
+    extra: list[str],
+    ccd: Path | None = None,
+    crop_after: int = 0,
+) -> dict:
+    """One entry, converted again with --crop if it is still running after
+    ``crop_after`` seconds (see CROP_AFTER). The seconds of a converted-again
+    entry include the abandoned attempt, so the manifest says what it cost."""
+    # one CPU thread per entry: the batch parallelises over entries, so OpenMM,
+    # BLAS and RDKit must not each start a thread per core as well
+    env = {**os.environ, "OPENMM_CPU_THREADS": "1", "OMP_NUM_THREADS": "1",
+           "OPENBLAS_NUM_THREADS": "1", "MKL_NUM_THREADS": "1"}  # fmt: skip
+    if ccd is not None:
+        env["GPI_CCD_DIR"] = str(ccd)
+    if not (0 < crop_after < timeout) or "--crop" in extra:
+        return _attempt(cif, out, timeout, extra, env)
+    row = _attempt(cif, out, crop_after, extra, env)
+    if row["status"] != "timeout":
+        return row
+    row = _attempt(cif, out, timeout - crop_after, [*extra, "--crop"], env)
+    row["seconds"] = round(float(row.get("seconds", 0)) + crop_after, 1)
+    if row["status"] == "timeout":
+        row["message"] = f"over {timeout} s"
+    return row
 
 
 def run_batch(  # noqa: PLR0912, PLR0913, PLR0915
@@ -132,6 +168,7 @@ def run_batch(  # noqa: PLR0912, PLR0913, PLR0915
     # does convert is thrown away instead. Raising it is paid for only by the
     # entries that fail anyway, one process of the pool each.
     timeout: int = 3600,
+    crop_after: int = CROP_AFTER,
     tcarp_filter: bool = True,
     skip_done: bool = False,
     prune: bool = False,
@@ -193,7 +230,9 @@ def run_batch(  # noqa: PLR0912, PLR0913, PLR0915
         ]
     # TCarpRDF's split CCD (mmcif/cc/{X}/{CODE}.cif): no downloads from RCSB
     ccd = repo / "mmcif" / "cc" if repo and (repo / "mmcif" / "cc").is_dir() else None
-    log(f"{len(targets)} entries to process with {jobs} jobs (timeout {timeout} s)")
+    crop_after = crop_after if 0 < crop_after < timeout else 0
+    log(f"{len(targets)} entries to process with {jobs} jobs (timeout {timeout} s"
+        + (f", crop after {crop_after} s)" if crop_after else ")"))  # fmt: skip
 
     # ---- run
     install_vis(out / "figures")
@@ -222,7 +261,7 @@ def run_batch(  # noqa: PLR0912, PLR0913, PLR0915
             record(c, {"status": "no-mmcif", "message": "mmCIF file not found"})
         with ThreadPoolExecutor(max_workers=jobs) as pool:
             futures = {
-                pool.submit(_run_one, p, out, timeout, extra or [], ccd): c
+                pool.submit(_run_one, p, out, timeout, extra or [], ccd, crop_after): c
                 for c, p in targets
                 if p is not None
             }

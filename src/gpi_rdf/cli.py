@@ -17,6 +17,7 @@ import sys
 from pathlib import Path
 
 from . import __version__
+from .batch import CROP_AFTER, run_batch
 
 
 def _entry_opts(p: argparse.ArgumentParser) -> None:
@@ -24,9 +25,10 @@ def _entry_opts(p: argparse.ArgumentParser) -> None:
     p.add_argument("--max-models", type=int, help="first N models only")
     p.add_argument("--no-check", action="store_true", help="skip SHACL validation")
     p.add_argument("--no-figures", action="store_true")
-    p.add_argument("--no-crop", action="store_true",
-                   help="hand PDBFixer the whole protein, not the glycan's "
-                        "neighbourhood (slower; see cif.crop_polymer)")  # fmt: skip
+    p.add_argument("--crop", action="store_true",
+                   help="hand PDBFixer only the glycan's neighbourhood, not the "
+                        "whole protein (faster, different hydrogens; see "
+                        "cif.crop_polymer)")  # fmt: skip
     p.add_argument("--no-glycan-glycan", action="store_true",
                    help="skip the interactions of the glycan with itself")  # fmt: skip
     p.add_argument("--glycan-contacts", action="store_true",
@@ -43,8 +45,8 @@ def _entry_extra(a: argparse.Namespace) -> list[str]:
         extra.append("--no-check")
     if a.no_figures:
         extra.append("--no-figures")
-    if a.no_crop:
-        extra.append("--no-crop")
+    if a.crop:
+        extra.append("--crop")
     if a.no_glycan_glycan:
         extra.append("--no-glycan-glycan")
     if a.glycan_contacts:
@@ -80,6 +82,9 @@ def main(argv: list[str] | None = None) -> int:  # noqa: PLR0911
         help="entries processed at the same time (0: CPUs - 1)",
     )
     b.add_argument("--timeout", type=int, default=3600, help="seconds per entry")
+    b.add_argument("--crop-after", type=int, default=CROP_AFTER,
+                   help="seconds after which an entry is abandoned and converted "
+                        "again with --crop (0: never)")  # fmt: skip
     b.add_argument("--no-tcarp-filter", action="store_true",
                    help="do not restrict to entries with TCarp output")  # fmt: skip
     b.add_argument("--skip-done", action="store_true",
@@ -111,17 +116,15 @@ def main(argv: list[str] | None = None) -> int:  # noqa: PLR0911
                         figures=not a.no_figures,
                         glycan_glycan=not a.no_glycan_glycan,
                         glycan_contacts=a.glycan_contacts,
-                        crop=not a.no_crop)  # fmt: skip
+                        crop=a.crop)  # fmt: skip
         print(
             json.dumps(row) if a.json else "\t".join(f"{k}={v}" for k, v in row.items())
         )
         return 0
 
     if a.cmd == "batch":
-        from .batch import run_batch
-
         counts = run_batch(a.repository, a.out, mode=a.mode, ids=a.ids, files=a.files,
-                           jobs=a.jobs, timeout=a.timeout,
+                           jobs=a.jobs, timeout=a.timeout, crop_after=a.crop_after,
                            tcarp_filter=not a.no_tcarp_filter, skip_done=a.skip_done,
                            prune=a.prune, extra=_entry_extra(a))  # fmt: skip
         bad = sum(counts.get(s, 0) for s in ("failed", "timeout", "invalid"))
