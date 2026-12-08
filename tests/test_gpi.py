@@ -351,6 +351,33 @@ def test_validate_detects_broken(out_1ax1):
     assert not validate(g)[0]
 
 
+@pytest.mark.slow
+def test_chpi_ring_on_the_glycan_side(out_1ax1):
+    """A CH-pi ring can be the glycan's own aromatic aglycone (p-nitrophenyl
+    in 5BRP); its atoms are then partner_glycan_atom, not protein_atom, and
+    the shape counts the partner atoms whatever they are."""
+    from gpi_rdf.validate import validate
+
+    out, _ = out_1ax1
+    g = load(out / "turtle" / "pdb_00001ax1.ttl.gz")
+    node = next(s for s in g.subjects(RDF.type, GPI.CHPiInteraction))
+    ring = list(g.objects(node, GPI.protein_atom))
+    assert 5 <= len(ring) <= 6
+    # the same ring, as if it were the glycan's
+    g.remove((node, RDF.type, GPI.GlycanProteinInteraction))
+    g.add((node, RDF.type, GPI.IntraChainInteraction))
+    for a in ring:
+        g.remove((node, GPI.protein_atom, a))
+        g.add((node, GPI.partner_glycan_atom, a))
+    ok, report = validate(g)
+    assert ok, report
+    # still a ring: fewer than five atoms is not
+    for a in ring[4:]:
+        g.remove((node, GPI.partner_glycan_atom, a))
+        g.remove((node, GPI.partner_atom, a))
+    assert not validate(g)[0]
+
+
 def _renamed_1ax1() -> str:
     """1AX1 with the protein renamed as in many real entries: auth chain X
     (label stays A), ALA24 numbered 23A after ALA23 (insertion code) and the

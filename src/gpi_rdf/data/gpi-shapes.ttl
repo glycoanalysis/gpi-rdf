@@ -127,7 +127,10 @@ gpish:CHAngle a sh:NodeShape ; sh:targetClass gpi:CHCentroidAngle ;
 
 gpish:CHPi a sh:NodeShape ; sh:targetClass gpi:CHPiInteraction ;
   sh:property [ sh:path gpi:glycan_atom ; sh:maxCount 1 ] ;
-  sh:property [ sh:path gpi:protein_atom ; sh:minCount 5 ; sh:maxCount 6 ] ;
+  # the ring is usually the protein's, but can be the glycan's own aromatic
+  # aglycone (p-nitrophenyl in 5BRP), so count the partner atoms whatever they
+  # are; the context shapes above check that they are named by what they are
+  sh:property [ sh:path gpi:partner_atom ; sh:minCount 5 ; sh:maxCount 6 ] ;
   sh:property [ sh:path gpi:glycan_role ; sh:hasValue gpi:CH ] ;
   sh:property [ sh:path sio:SIO_000216 ; sh:qualifiedValueShape [ sh:class gpi:CHCentroidAngle ] ; sh:qualifiedMinCount 1 ] .
 
