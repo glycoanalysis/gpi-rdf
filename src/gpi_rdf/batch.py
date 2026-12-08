@@ -42,6 +42,17 @@ DONE = {"ok", "no-interaction", "no-glycan"}
 # converts inside the limit is left exactly as it was before this existed, and
 # only one that would otherwise be thrown away is cut.
 CROP_AFTER = 300
+# --prune removes every entry TCarp no longer has, so it judges against the
+# whole of TCarp's output, not against the entries of this run. If that output
+# is missing -- an unmounted volume, a TCarp run that stopped halfway -- every
+# entry looks gone and the whole dataset would be removed. Ordinary weeks remove
+# a handful (an entry made obsolete, or revised so that it has no glycan any
+# more), so above this share of the manifest the batch stops instead.
+MAX_PRUNE_RATE = 0.05
+
+
+class PruneStopped(RuntimeError):
+    """--prune would have removed too much; nothing was removed."""
 
 
 def normalise(code: str) -> str | None:
@@ -83,6 +94,25 @@ def mmcif_path(repo: Path, code: str) -> Path | None:
 
 def pid_of(code: str) -> str:
     return f"pdb_0000{code}"
+
+
+def prune_codes(
+    manifest: dict, have: set[str], max_rate: float = MAX_PRUNE_RATE
+) -> list[str]:
+    """Codes of the manifest's entries that TCarp (``have``) no longer has.
+
+    Raises PruneStopped instead of returning more than ``max_rate`` of the
+    manifest, or anything at all when TCarp has nothing: that is TCarp's output
+    gone missing, not entries gone from the PDB (see MAX_PRUNE_RATE).
+    """
+    gone = sorted(c for p in manifest if (c := normalise(p)) and c not in have)
+    if gone and (not have or len(gone) > max_rate * len(manifest)):
+        raise PruneStopped(
+            f"--prune would remove {len(gone)} of {len(manifest)} entries while "
+            f"TCarp has {len(have)}; stopped in case TCarp's out/turtle is missing "
+            f"(check it, or raise --max-prune-rate)"
+        )
+    return gone
 
 
 # The first word of the line that names the exception. RDKit and OpenMM raise
@@ -172,6 +202,7 @@ def run_batch(  # noqa: PLR0912, PLR0913, PLR0915
     tcarp_filter: bool = True,
     skip_done: bool = False,
     prune: bool = False,
+    max_prune_rate: float = MAX_PRUNE_RATE,
     extra: list[str] | None = None,
     log=print,
 ) -> dict:
@@ -207,9 +238,10 @@ def run_batch(  # noqa: PLR0912, PLR0913, PLR0915
             have = tcarp_codes(repo)
             codes = [c for c in codes if c in have]
         targets = [(c, mmcif_path(repo, c)) for c in codes if c not in set(obsolete)]
-        if prune and mode == "all":
-            keep = {pid_of(c) for c in codes}
-            obsolete += [p[-4:] for p in manifest if p not in keep]
+        # with --mode update the entries of this run are only the week's added
+        # and modified ones, so what to keep comes from TCarp's whole output
+        if prune and mode in ("update", "all"):
+            obsolete += prune_codes(manifest, tcarp_codes(repo), max_prune_rate)
 
     for code in dict.fromkeys(obsolete):
         pid = pid_of(code)

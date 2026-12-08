@@ -6,7 +6,16 @@ from pathlib import Path
 import pytest
 from rdflib import RDF, Graph, Literal, URIRef
 
-from gpi_rdf.batch import mmcif_path, normalise, read_codes, run_batch, tcarp_codes
+from gpi_rdf.batch import (
+    PruneStopped,
+    mmcif_path,
+    normalise,
+    pid_of,
+    prune_codes,
+    read_codes,
+    run_batch,
+    tcarp_codes,
+)
 from gpi_rdf.cif import (
     conformers,
     crop_polymer,
@@ -18,7 +27,7 @@ from gpi_rdf.cif import (
     prolif_safe,
 )
 from gpi_rdf.namespaces import CCBY, DCTERMS, FOAF, GPI, VOID
-from gpi_rdf.output import read_manifest
+from gpi_rdf.output import read_manifest, write_manifest
 
 DATA = Path(__file__).parent / "data"
 
@@ -441,6 +450,54 @@ def test_batch_update_pack(repository, tmp_path):
     assert s["entries"] == 1
     assert (URIRef("http://glycoinfo.org/gpi/dataset"), VOID.triples,
             Literal(s["triples"])) in ds  # fmt: skip
+
+
+def test_prune_codes():
+    """The entries TCarp no longer has, unless that is so many that TCarp's
+    output is more likely missing than the entries gone."""
+    manifest = {pid_of(c): {} for c in ("1aaa", "1aab", "1aac")}
+    assert prune_codes(manifest, {"1aaa", "1aab", "1aac"}) == []
+    assert prune_codes(manifest, {"1aaa", "1aab"}, max_rate=0.5) == ["1aac"]
+    with pytest.raises(PruneStopped):  # one of three is over the share
+        prune_codes(manifest, {"1aaa", "1aab"})
+    with pytest.raises(PruneStopped):  # TCarp has nothing at all
+        prune_codes(manifest, set(), max_rate=1.0)
+    assert prune_codes({}, set()) == []
+
+
+def test_batch_update_prune(tmp_path):
+    """--prune with --mode update keeps what TCarp has, not only the entries of
+    the week, and stops instead of emptying the output when TCarp's is gone."""
+    codes = [f"9{i:03d}" for i in range(40)]
+    repo = tmp_path / "repo"
+    tcarp = repo / "out" / "turtle"
+    tcarp.mkdir(parents=True)
+    for c in codes[1:]:  # TCarp dropped the first: revised, no glycan any more
+        (tcarp / f"{pid_of(c)}.ttl.gz").write_bytes(b"")
+    out = tmp_path / "gpi"
+    (out / "turtle").mkdir(parents=True)
+    for c in codes:
+        (out / "turtle" / f"{pid_of(c)}.ttl.gz").write_bytes(b"old")
+    write_manifest(out, {pid_of(c): {"pid": pid_of(c), "status": "ok"} for c in codes})
+    quiet = {"jobs": 1, "log": lambda *_: None}
+
+    # without --prune a week with nothing added or modified changes nothing
+    assert run_batch(repo, out, mode="update", **quiet) == {}
+    assert len(list((out / "turtle").iterdir())) == 40
+
+    # with it, the entry TCarp dropped goes, and only that one
+    assert run_batch(repo, out, mode="update", prune=True, **quiet) == {"removed": 1}
+    assert not (out / "turtle" / f"{pid_of(codes[0])}.ttl.gz").exists()
+    assert len(list((out / "turtle").iterdir())) == 39
+    assert set(read_manifest(out)) == {pid_of(c) for c in codes[1:]}
+
+    # TCarp's output missing: stop before removing anything
+    shutil.rmtree(tcarp)
+    tcarp.mkdir()
+    with pytest.raises(PruneStopped):
+        run_batch(repo, out, mode="update", prune=True, **quiet)
+    assert len(list((out / "turtle").iterdir())) == 39
+    assert len(read_manifest(out)) == 39
 
 
 def test_crop_after(tmp_path, monkeypatch):

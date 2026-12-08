@@ -17,7 +17,7 @@ import sys
 from pathlib import Path
 
 from . import __version__
-from .batch import CROP_AFTER, run_batch
+from .batch import CROP_AFTER, MAX_PRUNE_RATE, PruneStopped, run_batch
 
 
 def _entry_opts(p: argparse.ArgumentParser) -> None:
@@ -90,7 +90,11 @@ def main(argv: list[str] | None = None) -> int:  # noqa: PLR0911
     b.add_argument("--skip-done", action="store_true",
                    help="skip entries already done with this version (resume)")  # fmt: skip
     b.add_argument("--prune", action="store_true",
-                   help="with --mode all: remove entries TCarp no longer has")  # fmt: skip
+                   help="with --mode update or all: remove entries TCarp no "
+                        "longer has")  # fmt: skip
+    b.add_argument("--max-prune-rate", type=float, default=MAX_PRUNE_RATE,
+                   help="stop instead of pruning more than this fraction of the "
+                        "entries (TCarp's output is then likely missing)")  # fmt: skip
     b.add_argument("--max-failure-rate", type=float, default=0.2,
                    help="exit 1 when more entries than this fraction fail")  # fmt: skip
     _entry_opts(b)
@@ -123,10 +127,17 @@ def main(argv: list[str] | None = None) -> int:  # noqa: PLR0911
         return 0
 
     if a.cmd == "batch":
-        counts = run_batch(a.repository, a.out, mode=a.mode, ids=a.ids, files=a.files,
-                           jobs=a.jobs, timeout=a.timeout, crop_after=a.crop_after,
-                           tcarp_filter=not a.no_tcarp_filter, skip_done=a.skip_done,
-                           prune=a.prune, extra=_entry_extra(a))  # fmt: skip
+        try:
+            counts = run_batch(a.repository, a.out, mode=a.mode, ids=a.ids,
+                               files=a.files, jobs=a.jobs, timeout=a.timeout,
+                               crop_after=a.crop_after,
+                               tcarp_filter=not a.no_tcarp_filter,
+                               skip_done=a.skip_done, prune=a.prune,
+                               max_prune_rate=a.max_prune_rate,
+                               extra=_entry_extra(a))  # fmt: skip
+        except PruneStopped as err:
+            print(f"gpi-rdf: {err}", file=sys.stderr)
+            return 2
         bad = sum(counts.get(s, 0) for s in ("failed", "timeout", "invalid"))
         total = sum(v for k_, v in counts.items() if k_ != "removed")
         return 1 if total and bad / total > a.max_failure_rate else 0

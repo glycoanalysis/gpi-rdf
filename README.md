@@ -53,9 +53,19 @@ out/turtle/{code}.ttl.gz              TCarp output (= entries with glycans)
 - `--mode update` (default): entries in `added.pdb` and `modified.pdb` that
   TCarp converted; entries in `obsolete.pdb` are removed from the output.
 - `--mode all`: every entry TCarp converted. `--skip-done` resumes an
-  interrupted run; `--prune` removes entries TCarp no longer has.
+  interrupted run.
+- `--prune` (with `update` or `all`): also remove the entries TCarp no longer
+  has, such as one revised so that it has no glycan any more; `obsolete.pdb`
+  does not list those. It compares against all of TCarp's output, and stops
+  without removing anything when that would take more than
+  `--max-prune-rate` (0.05) of the entries, which means TCarp's output is
+  missing rather than the entries gone.
 - `--jobs N`: entries processed at the same time, each in its own process with a
   time limit (`--timeout`, default 3600 s); `0` means one per CPU minus one.
+- `--crop-after S` (default 300): an entry still running after `S` seconds is
+  converted again with the protein cut down to 20 A around the glycan before
+  PDBFixer repairs it (`--crop`). On structures where PDBFixer's annealing is
+  the cost this turns most of an hour into seconds; `0` turns it off.
 - `--no-glycan-glycan`: leave out what the glycan does to itself.
 - `--glycan-contacts`: also compute van der Waals and hydrophobic contacts
   between saccharides. Off by default: a glycan is packed densely enough that
@@ -83,6 +93,12 @@ with 1 when more than `--max-failure-rate` (0.2) of the entries fail.
 
 - Protein hydrogens come from PDBFixer at pH 7 with a fixed random seed, so the
   explicit hydrogen bonds are the same on every run.
+- An entry converted with `--crop` (by itself or after `--crop-after`) may differ
+  in a few hydrogen bonds from the same entry converted whole: PDBFixer places
+  the protein's rotatable hydrogens from what surrounds them. On 20 entries
+  every difference was an `hbond-acceptor`, no other kind of interaction moved
+  and no partner was lost. Such entries carry `"protein_cropped": true` in their
+  parameters. Entries that finish within `--crop-after` are not cut.
 - The image pins ProLIF to a commit (`PROLIF_COMMIT` in the Dockerfile) and the
   conda-forge builds in `docker/conda-lock-linux-64.txt`. The provenance of
   every entry records the gpi-rdf version and the ProLIF commit.
