@@ -8,11 +8,11 @@ import tarfile
 from importlib.resources import files
 from pathlib import Path
 
-from rdflib import RDF, XSD, Graph, Literal, URIRef
+from rdflib import RDF, RDFS, XSD, Graph, Literal, URIRef
 
 from . import __version__
 from .figures import install as install_vis
-from .namespaces import CCBY, DCAT, DCTERMS, GPI, PAV, PROV, VOID
+from .namespaces import CCBY, DATASET, DCAT, DCTERMS, GPI, PAV, PROV, VOID
 from .output import read_manifest
 
 DEFAULT_PUBLIC_BASE = "https://public.glyconavi.org/gpi"
@@ -44,12 +44,14 @@ def dataset_graph(out: Path, public_base: str = DEFAULT_PUBLIC_BASE) -> Graph:
     for p, ns in [("void", VOID), ("dcat", DCAT), ("dcterms", DCTERMS), ("pav", PAV),
                   ("prov", PROV), ("gpi", GPI)]:  # fmt: skip
         g.bind(p, ns)
-    ds = URIRef("http://glycoinfo.org/gpi/dataset")
+    ds = DATASET
     dump = URIRef(f"{public_base}/turtle/gpi.tar.gz")
     today = Literal(dt.date.today(), datatype=XSD.date)
     for t in (VOID.Dataset, DCAT.Dataset):
         g.add((ds, RDF.type, t))
     g.add((ds, DCTERMS.title, Literal("GlycoNAVI glycan interactions (GPI)", lang="en")))  # fmt: skip
+    g.add((ds, RDFS.label, Literal("GlycoNAVI glycan interactions (GPI)", lang="en")))  # fmt: skip
+    g.add((ds, DCTERMS.identifier, Literal("gpi")))
     g.add((ds, DCTERMS.description, Literal(
         "Typed, geometry-based non-covalent interactions of the glycans of PDB "
         "entries (TCarp) -- with protein residues, with metal ions, and with other "

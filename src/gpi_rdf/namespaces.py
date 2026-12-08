@@ -13,10 +13,14 @@ GLYCAN = Namespace("http://purl.jp/bio/12/glyco/glycan#")
 CC = Namespace("https://rdf.wwpdb.org/cc/")
 VOID = Namespace("http://rdfs.org/ns/void#")
 DCAT = Namespace("http://www.w3.org/ns/dcat#")
+SKOS = Namespace("http://www.w3.org/2004/02/skos/core#")
+# TCarpRDF's vocabulary, for the class of the TCarp entry GPI links to
+TCARP = Namespace("http://glyconavi.org/ontology/pdb#")
 
 CCBY = URIRef("http://creativecommons.org/licenses/by/4.0/")
 CC0 = URIRef("http://creativecommons.org/publicdomain/zero/1.0/")
 GRAPH = URIRef("http://glyconavi.org/gpi")
+DATASET = URIRef("http://glycoinfo.org/gpi/dataset")
 
 _PREFIXES = {
     "gpi": GPI,
@@ -28,6 +32,9 @@ _PREFIXES = {
     "dcterms": DCTERMS,
     "glycan": GLYCAN,
     "ccrdf": CC,
+    "skos": SKOS,
+    "void": VOID,
+    "tcarp": TCARP,
 }
 
 

@@ -11,12 +11,24 @@
 
 # SHACL shapes for the GPI output (draft 0.2)
 # PID = extended PDB ID as used by TCarp, e.g. pdb_00001ax1
+# Every resource GPI mints has exactly one dcterms:identifier and one English
+# rdfs:label (DBCLS RDFizing guidelines 1.2.2, 1.2.3).
+
+gpish:Entry a sh:NodeShape ; sh:targetClass gpi:InteractionEntry ;
+  sh:pattern "^http://glycoinfo\\.org/pdb/pdb_[0-9a-z]{8}/gpi$" ;
+  sh:property [ sh:path rdfs:label ; sh:minCount 1 ; sh:maxCount 1 ; sh:languageIn ( "en" ) ] ;
+  sh:property [ sh:path dcterms:identifier ; sh:minCount 1 ; sh:maxCount 1 ] ;
+  sh:property [ sh:path gpi:about_entry ; sh:minCount 1 ; sh:maxCount 1 ; sh:pattern "^http://glycoinfo\\.org/pdb/pdb_[0-9a-z]{8}$" ] ;
+  sh:property [ sh:path gpi:has_glycan_entity ; sh:minCount 1 ; sh:class gpi:GlycanEntity ] ;
+  sh:property [ sh:path dcterms:license ; sh:hasValue <http://creativecommons.org/licenses/by/4.0/> ] ;
+  sh:property [ sh:path prov:wasGeneratedBy ; sh:minCount 1 ; sh:class prov:Activity ] .
 
 gpish:Entity a sh:NodeShape ; sh:targetClass gpi:GlycanEntity ;
   sh:pattern "^http://glycoinfo\\.org/pdb/pdb_[0-9a-z]{8}/gpi/entity/[0-9]+$" ;
-  sh:property [ sh:path rdfs:label ; sh:minCount 1 ] ;
+  sh:property [ sh:path rdfs:label ; sh:minCount 1 ; sh:maxCount 1 ; sh:languageIn ( "en" ) ] ;
   sh:property [ sh:path dcterms:identifier ; sh:minCount 1 ; sh:maxCount 1 ] ;
-  sh:property [ sh:path gpi:has_entity ; sh:minCount 1 ; sh:maxCount 1 ; sh:pattern "^https://rdf\\.wwpdb\\.org/pdb/[0-9A-Za-z_]+/entity/[0-9]+$" ] ;
+  sh:property [ sh:path dcterms:isPartOf ; sh:minCount 1 ; sh:maxCount 1 ; sh:class gpi:InteractionEntry ] ;
+  sh:property [ sh:path gpi:has_entity ; sh:minCount 1 ; sh:maxCount 1 ; sh:pattern "^https://rdf\\.wwpdb\\.org/pdb/pdb_[0-9a-z]{8}/entity/[0-9]+$" ] ;
   sh:property [ sh:path gpi:entity_type ; sh:minCount 1 ; sh:maxCount 1 ; sh:in ( "branched" "non-polymer" ) ] ;
   sh:property [ sh:path gpi:about_entry ; sh:minCount 1 ; sh:maxCount 1 ; sh:pattern "^http://glycoinfo\\.org/pdb/pdb_[0-9a-z]{8}$" ] ;
   sh:property [ sh:path gpi:about_branch_entry ; sh:maxCount 1 ; sh:pattern "^http://glycoinfo\\.org/pdb/pdb_[0-9a-z]{8}/branch_entry/[0-9]+$" ] ;
@@ -32,7 +44,7 @@ gpish:BranchedEntity a sh:NodeShape ; sh:targetSubjectsOf gpi:entity_type ;
 
 gpish:Profile a sh:NodeShape ; sh:targetClass gpi:InteractionProfile ;
   sh:pattern "^http://glycoinfo\\.org/pdb/pdb_[0-9a-z]{8}/gpi/entity/[0-9]+/asym/[A-Za-z0-9]+/model/[0-9]+/alt/([A-Za-z0-9]|none)$" ;
-  sh:property [ sh:path rdfs:label ; sh:minCount 1 ] ;
+  sh:property [ sh:path rdfs:label ; sh:minCount 1 ; sh:maxCount 1 ; sh:languageIn ( "en" ) ] ;
   sh:property [ sh:path dcterms:identifier ; sh:minCount 1 ; sh:maxCount 1 ] ;
   sh:property [ sh:path gpi:of_glycan_entity ; sh:minCount 1 ; sh:maxCount 1 ; sh:class gpi:GlycanEntity ] ;
   sh:property [ sh:path gpi:label_asym_id ; sh:minCount 1 ; sh:maxCount 1 ] ;
@@ -44,7 +56,8 @@ gpish:Profile a sh:NodeShape ; sh:targetClass gpi:InteractionProfile ;
   sh:property [ sh:path gpi:has_interaction ; sh:minCount 1 ; sh:class gpi:NoncovalentInteraction ] .
 
 gpish:Interaction a sh:NodeShape ; sh:targetClass gpi:NoncovalentInteraction ;
-  sh:property [ sh:path rdfs:label ; sh:minCount 1 ; sh:maxCount 1 ] ;
+  sh:property [ sh:path rdfs:label ; sh:minCount 1 ; sh:maxCount 1 ; sh:languageIn ( "en" ) ] ;
+  sh:property [ sh:path dcterms:identifier ; sh:minCount 1 ; sh:maxCount 1 ] ;
   sh:property [ sh:path gpi:prolif_type ; sh:minCount 1 ; sh:maxCount 1 ;
                 sh:in ( "CHPi" "CHPiRing" "HBDonor" "HBAcceptor" "ImplicitHBDonor" "ImplicitHBAcceptor"
                         "Anionic" "Cationic" "Hydrophobic" "FaceToFace" "EdgeToFace" "CationPi" "PiCation"
@@ -100,6 +113,7 @@ gpish:InterChainContext a sh:NodeShape ; sh:targetClass gpi:InterChainInteractio
                 sh:message "between two chains, the other side is in a different label_asym_id" ] .
 
 gpish:Measurement a sh:NodeShape ;
+  sh:property [ sh:path rdfs:label ; sh:minCount 1 ; sh:maxCount 1 ; sh:languageIn ( "en" ) ] ;
   sh:property [ sh:path sio:SIO_000300 ; sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:decimal ] ;
   sh:property [ sh:path sio:SIO_000221 ; sh:minCount 1 ; sh:maxCount 1 ; sh:in ( obo:UO_0000019 obo:UO_0000185 ) ] .
 
@@ -121,7 +135,8 @@ gpish:HydrogenBond a sh:NodeShape ; sh:targetClass gpi:HydrogenBond ;
   sh:property [ sh:path gpi:glycan_role ; sh:minCount 1 ; sh:in ( gpi:Donor gpi:Acceptor ) ] .
 
 gpish:Summary a sh:NodeShape ; sh:targetClass gpi:ResidueInteractionSummary ;
-  sh:property [ sh:path rdfs:label ; sh:minCount 1 ] ;
+  sh:property [ sh:path rdfs:label ; sh:minCount 1 ; sh:maxCount 1 ; sh:languageIn ( "en" ) ] ;
+  sh:property [ sh:path dcterms:identifier ; sh:minCount 1 ; sh:maxCount 1 ] ;
   sh:property [ sh:path gpi:interaction_class ; sh:minCount 1 ; sh:maxCount 1 ] ;
   sh:property [ sh:path gpi:model_count ; sh:minCount 1 ; sh:datatype xsd:integer ; sh:minInclusive 1 ;
                 sh:lessThanOrEquals gpi:total_models ] ;
@@ -132,6 +147,8 @@ gpish:Summary a sh:NodeShape ; sh:targetClass gpi:ResidueInteractionSummary ;
   sh:property [ sh:path gpi:has_instance ; sh:minCount 1 ; sh:class gpi:NoncovalentInteraction ] .
 
 gpish:Activity a sh:NodeShape ; sh:targetClass prov:Activity ;
+  sh:property [ sh:path rdfs:label ; sh:minCount 1 ; sh:maxCount 1 ; sh:languageIn ( "en" ) ] ;
+  sh:property [ sh:path dcterms:identifier ; sh:minCount 1 ; sh:maxCount 1 ] ;
   sh:property [ sh:path prov:wasAssociatedWith ; sh:minCount 1 ] ;
   sh:property [ sh:path prov:startedAtTime ; sh:minCount 1 ; sh:datatype xsd:dateTime ] ;
   sh:property [ sh:path gpi:parameters ; sh:minCount 1 ; sh:maxCount 1 ] .
@@ -139,4 +156,5 @@ gpish:Activity a sh:NodeShape ; sh:targetClass prov:Activity ;
 gpish:Figure a sh:NodeShape ; sh:targetClass gpi:InteractionFigure ;
   sh:property [ sh:path dcterms:format ; sh:minCount 1 ; sh:in ( "text/html" "image/svg+xml" "image/png" ) ] ;
   sh:property [ sh:path dcterms:license ; sh:minCount 1 ] ;
-  sh:property [ sh:path rdfs:label ; sh:minCount 1 ] .
+  sh:property [ sh:path rdfs:label ; sh:minCount 1 ; sh:maxCount 1 ; sh:languageIn ( "en" ) ] ;
+  sh:property [ sh:path dcterms:identifier ; sh:minCount 1 ; sh:maxCount 1 ] .
