@@ -2,7 +2,16 @@
 #   docker build -t gpi-rdf .
 #   docker run --rm -v REPO:/repository:ro -v OUT:/out gpi-rdf \
 #       batch --repository /repository --out /out --mode update --jobs 0
-FROM mambaorg/micromamba:2.0.5
+FROM mambaorg/micromamba:2.10.0-debian12-slim
+
+# Debian security updates on top of the base image (perl-base, libgnutls30,
+# libc6, liblzma5, libpam, ... were behind in 2.0.5). Only the OS packages
+# change; the conda environment below is the same lock file as before.
+USER root
+RUN apt-get update \
+ && apt-get -y upgrade \
+ && rm -rf /var/lib/apt/lists/*
+USER $MAMBA_USER
 
 # glycoanalysis/ProLIF#12: a residue may interact with itself, so the
 # intramolecular interactions of a glycan are reachable through
