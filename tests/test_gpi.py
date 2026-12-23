@@ -669,6 +669,31 @@ def test_batch_repeated_failures_do_not_fail_the_run(tmp_path, monkeypatch):
     assert batch_status(both, 0.2) == 1
 
 
+def test_vdw_radii_of_metals():
+    """VdWContact knows vanadium and the other elements missing from its default
+    table (pdb_00001c4g), and keeps the default radii of the others."""
+    from prolif.interactions.constants import VDWRADII
+
+    from gpi_rdf.convert import (
+        GLYCAN_INTERACTIONS,
+        PROTEIN_INTERACTIONS,
+        VDW_EXTRA_RADII,
+        fingerprint,
+    )
+
+    assert "V" not in VDWRADII
+    assert VDW_EXTRA_RADII["V"] == 2.42
+    assert {"Fe", "Mn", "Co", "Mo", "W"} <= set(VDW_EXTRA_RADII)
+    assert not set(VDW_EXTRA_RADII) & set(VDWRADII)
+
+    vdw = fingerprint(PROTEIN_INTERACTIONS).interactions["VdWContact"].__self__
+    assert vdw.vdwradii["C"] == VDWRADII["C"]
+    assert vdw.vdwradii["O"] == VDWRADII["O"]
+    assert vdw._get_radii_sum("V", "O") == 2.42 + VDWRADII["O"]
+    # without VdWContact there is nothing to set (ProLIF refuses unknown keys)
+    assert "VdWContact" not in fingerprint(GLYCAN_INTERACTIONS).interactions
+
+
 def test_batch_status():
     from gpi_rdf.cli import batch_status
 

@@ -30,6 +30,7 @@ from pathlib import Path
 
 import prolif as plf
 from prolif.exceptions import FragmentedResidueError
+from prolif.interactions.constants import CSD_VDWRADII, VDWRADII
 from prolif.io.glycan import _read_text, read_glycan_cif
 from rdflib import RDF, RDFS, XSD, Graph, Literal, URIRef
 from rdkit import Chem, RDLogger
@@ -115,6 +116,22 @@ PROTEIN_INTERACTIONS = [
     "VdWContact",
 ]
 ION_INTERACTIONS = ["MetalAcceptor"]  # the glycan chelates a metal ion
+# VdWContact's default radii (the "mdanalysis" preset) have 54 elements and no
+# vanadium, iron, manganese, cobalt and other transition metals, so a glycan
+# near one of them stopped the whole entry ("van der Waals radius for atom 'V'
+# not found", pdb_00001c4g). The elements it lacks are taken from the CSD table
+# (Alvarez 2013), which ProLIF's implicit hydrogen bonds already use; the radii
+# of the elements it has, C, N and O among them, stay as they were.
+VDW_EXTRA_RADII = {el: r for el, r in CSD_VDWRADII.items() if el not in VDWRADII}
+
+
+def fingerprint(interactions: list[str], **kwargs) -> plf.Fingerprint:
+    """A ProLIF fingerprint, with the missing van der Waals radii filled in."""
+    if "VdWContact" in interactions:
+        kwargs["parameters"] = {"VdWContact": {"vdwradii": VDW_EXTRA_RADII}}
+    return plf.Fingerprint(interactions, count=True, **kwargs)
+
+
 # Between saccharides, and inside one residue. VdWContact and Hydrophobic are
 # left out on purpose: a glycan is densely packed, so nearly every pair of its
 # atoms that is not bonded is still within van der Waals range, and those
@@ -521,7 +538,7 @@ def convert_entry(  # noqa: PLR0912, PLR0915
                 )
         added = max(added, fixed["added_heavy_atoms"])
         unminimized = unminimized or not fixed["minimized"]
-        fp = plf.Fingerprint(PROTEIN_INTERACTIONS, count=True)
+        fp = fingerprint(PROTEIN_INTERACTIONS)
         results = []
         ifp = {}
         if protein is not None:  # None: no protein residue near the glycan
@@ -531,15 +548,14 @@ def convert_entry(  # noqa: PLR0912, PLR0915
             results.append((ifp, protein, "protein"))
         ions = ions_molecule(index)
         if ions is not None:
-            ion_fp = plf.Fingerprint(ION_INTERACTIONS, count=True)
+            ion_fp = fingerprint(ION_INTERACTIONS)
             results.append(
                 (ion_fp.generate(glycan, ions, metadata=True), ions, "metal")
             )
         if glycan_glycan:
             # the glycan as both sides, with a residue allowed to meet itself
-            self_fp = plf.Fingerprint(
+            self_fp = fingerprint(
                 GLYCAN_INTERACTIONS if not glycan_contacts else PROTEIN_INTERACTIONS,
-                count=True,
                 ignore=lambda _lres, _pres: False,
             )
             results.append(
