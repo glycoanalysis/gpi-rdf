@@ -54,6 +54,21 @@ def _entry_extra(a: argparse.Namespace) -> list[str]:
     return extra
 
 
+def batch_status(counts: dict, max_failure_rate: float) -> int:
+    """Exit status of a batch: 1 when more than ``max_failure_rate`` of its
+    entries failed. Entries that had already failed before the run and failed
+    again ("repeated") are left out of both sides of the fraction, so a run
+    that only retried known failures passes."""
+    from .batch import BAD
+
+    repeated = counts.get("repeated", 0)
+    bad = sum(counts.get(s, 0) for s in BAD) - repeated
+    total = (
+        sum(v for k, v in counts.items() if k not in ("removed", "repeated")) - repeated
+    )
+    return 1 if total and bad / total > max_failure_rate else 0
+
+
 def main(argv: list[str] | None = None) -> int:  # noqa: PLR0911
     ap = argparse.ArgumentParser(prog="gpi-rdf", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)  # fmt: skip
@@ -96,7 +111,8 @@ def main(argv: list[str] | None = None) -> int:  # noqa: PLR0911
                    help="stop instead of pruning more than this fraction of the "
                         "entries (TCarp's output is then likely missing)")  # fmt: skip
     b.add_argument("--max-failure-rate", type=float, default=0.2,
-                   help="exit 1 when more entries than this fraction fail")  # fmt: skip
+                   help="exit 1 when more entries than this fraction fail; entries "
+                        "that had already failed before and fail again are left out")  # fmt: skip
     _entry_opts(b)
 
     k = sub.add_parser("pack", help="write gpi.tar.gz, dataset.ttl and gpi.ttl")
@@ -138,9 +154,7 @@ def main(argv: list[str] | None = None) -> int:  # noqa: PLR0911
         except PruneStopped as err:
             print(f"gpi-rdf: {err}", file=sys.stderr)
             return 2
-        bad = sum(counts.get(s, 0) for s in ("failed", "timeout", "invalid"))
-        total = sum(v for k_, v in counts.items() if k_ != "removed")
-        return 1 if total and bad / total > a.max_failure_rate else 0
+        return batch_status(counts, a.max_failure_rate)
 
     if a.cmd == "pack":
         from .pack import DEFAULT_PUBLIC_BASE, pack, stats

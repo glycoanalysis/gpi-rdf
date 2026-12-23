@@ -627,6 +627,58 @@ def test_batch_failure_is_logged(tmp_path):
     assert read_manifest(out)["pdb_00000bad"]["status"] == "failed"
 
 
+def test_batch_repeated_failures_do_not_fail_the_run(tmp_path, monkeypatch):
+    """An entry that failed before and fails again is counted as repeated and
+    left out of the exit status (2026-12-20: 2 of 2 known failures retried with
+    --skip-done failed the whole batch)."""
+    from gpi_rdf import batch as b
+    from gpi_rdf.cli import batch_status
+
+    status = {"0bad": "failed", "1abc": "ok"}
+
+    def fake_run_one(cif, out, *_a, **_k):
+        return {
+            "status": status[cif.stem],
+            "message": "ValueError: test",
+            "seconds": 0.1,
+        }
+
+    monkeypatch.setattr(b, "_run_one", fake_run_one)
+    monkeypatch.setattr(b, "install_vis", lambda *_: None)
+    files = []
+    for code in status:
+        f = tmp_path / f"{code}.cif"
+        f.write_text(f"data_{code.upper()}\n#\n")
+        files.append(f)
+    out = tmp_path / "gpi"
+    quiet = {"jobs": 1, "log": lambda *_: None}
+
+    first = run_batch(None, out, files=files, **quiet)
+    assert first == {"failed": 1, "ok": 1}
+    assert batch_status(first, 0.2) == 1  # a new failure: half of the run
+
+    again = run_batch(None, out, files=files[:1], **quiet)  # only the failed one
+    assert again == {"failed": 1, "repeated": 1}
+    assert batch_status(again, 0.2) == 0
+    assert read_manifest(out)["pdb_00000bad"]["status"] == "failed"
+
+    # a known failure does not hide a new one
+    status["1abc"] = "failed"
+    both = run_batch(None, out, files=files, **quiet)
+    assert both == {"failed": 2, "repeated": 1}
+    assert batch_status(both, 0.2) == 1
+
+
+def test_batch_status():
+    from gpi_rdf.cli import batch_status
+
+    assert batch_status({}, 0.2) == 0
+    assert batch_status({"removed": 3}, 0.2) == 0
+    assert batch_status({"ok": 9, "failed": 1}, 0.2) == 0
+    assert batch_status({"ok": 3, "timeout": 1, "invalid": 1}, 0.2) == 1
+    assert batch_status({"ok": 1, "failed": 3, "repeated": 3}, 0.2) == 0
+
+
 def test_local_ccd(tmp_path, monkeypatch):
     import pdbfixer.pdbfixer
 
