@@ -186,6 +186,40 @@ def test_conformers_atom_fallback_and_overlap():
     assert "-1.400" in b_o1[0]
 
 
+def test_conformers_shared_atom_of_microheterogeneity():
+    """MAV 317 (altloc A) and BEM 317 (altloc B) at one residue number, and O4
+    without altloc filed under MAV only (8QMJ). A keeps MAV with O4; B gives O4
+    to BEM instead of keeping a MAV of O4 alone, which ProLIF refused ("No
+    nearby heavy atoms found in residue MAV1")."""
+    rows = [
+        ("HETATM", "C", "C1", "A", "MAV", "B", "2", 317, "A", 0.0, 0, 0),
+        ("HETATM", "C", "C4", "A", "MAV", "B", "2", 317, "A", 1.5, 0, 0),
+        ("HETATM", "O", "O4", ".", "MAV", "B", "2", 317, "A", 2.9, 0, 0),
+        ("HETATM", "C", "C1", "B", "BEM", "B", "2", 317, "A", 0.1, 0.3, 0),
+        ("HETATM", "C", "C4", "B", "BEM", "B", "2", 317, "A", 1.6, 0.3, 0),
+        ("HETATM", "C", "C1", ".", "BEM", "B", "2", 316, "A", 3.5, 1.0, 0),
+    ]
+    confs = {alt: _site_atoms(t) for _, alt, t in conformers(_site(rows))}
+    assert confs["A"] == [
+        ("MAV", "317", "C1"), ("MAV", "317", "C4"), ("MAV", "317", "O4"),
+        ("BEM", "316", "C1"),
+    ]  # fmt: skip
+    assert confs["B"] == [
+        ("BEM", "317", "O4"), ("BEM", "317", "C1"), ("BEM", "317", "C4"),
+        ("BEM", "316", "C1"),
+    ]  # fmt: skip
+    b_o4 = next(ln.split() for _, a, t in conformers(_site(rows)) if a == "B"
+                for ln in t.splitlines() if " O4 " in ln)  # fmt: skip
+    assert b_o4[1] == "3"  # the same atom_site id, so the same atom IRI
+    assert b_o4[16] == "BEM"  # auth_comp_id too
+
+    # when the sugar of B has its own O4, the shared one is left out of B
+    rows.append(("HETATM", "O", "O4", "B", "BEM", "B", "2", 317, "A", 3.0, 0.3, 0))
+    confs = {alt: _site_atoms(t) for _, alt, t in conformers(_site(rows))}
+    assert confs["B"].count(("BEM", "317", "O4")) == 1
+    assert ("MAV", "317", "O4") not in confs["B"]
+
+
 def test_polymer_text_and_chain_names():
     """PDBFixer gets the polymer atoms only (OpenMM would rename the ligand HSD
     of 1UH3 to HIS and keep it), and chains are renamed label -> auth only when

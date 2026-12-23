@@ -89,8 +89,14 @@ def conformers(
     of a sugar has a B position) keep their first altloc too. A residue without
     L is left out when it overlaps atoms with altloc L of another residue
     (microheterogeneity written as two residue numbers, e.g. FUL 115 altloc A
-    and FUC 1115 altloc B at the same place). Kept atoms get label_alt_id '.'
-    so that downstream readers keep them all.
+    and FUC 1115 altloc B at the same place). Microheterogeneity written as
+    one residue number can share an atom without altloc that is filed under
+    one of the sugars only (8QMJ: MAV 317 altloc A and BEM 317 altloc B, and
+    O4, the link to the next sugar, is MAV O4 without altloc). In a conformer
+    without that sugar, such an atom goes to the sugar of the conformer when
+    that sugar has no atom of the name, and is left out otherwise; before, B
+    kept a MAV of O4 alone. Kept atoms get label_alt_id '.' so that downstream
+    readers keep them all.
     """
     lines, r0, r1, cols = _atom_site_block(text)
     c = {k: i for i, k in enumerate(cols)}
@@ -130,7 +136,7 @@ def conformers(
                 res_key,
                 c,
             )
-            kept = []
+            rows_kept = []
             for r in mrows:
                 a = r[c["label_alt_id"]]
                 if a not in _MISSING:
@@ -146,10 +152,50 @@ def conformers(
                     )
                     if a != target and not fallback:
                         continue
+                rows_kept.append(r)
+            kept = []
+            for r in _shared_atoms(rows_kept, alt_comps, res_key, c):
                 row = list(r)
                 row[c["label_alt_id"]] = "."
                 kept.append(" ".join(_quote(t) for t in row))
             yield int(model), alt, "\n".join(lines[:r0] + kept + lines[r1:]) + "\n"
+
+
+def _shared_atoms(rows: list, alt_comps: set, res_key, c: dict) -> list:
+    """rows, with the atoms without altloc of a sugar that has alternates but
+    none in rows moved to the one sugar of the same residue number that has
+    (or left out when that sugar has an atom of the name, or there is no
+    single such sugar). See conformers()."""
+    with_alt = {(k, comp) for k, a, comp in alt_comps if a not in _MISSING}
+    present: dict = {}
+    names = set()
+    for r in rows:
+        comp = r[c["label_comp_id"]]
+        if r[c["label_alt_id"]] not in _MISSING:
+            present.setdefault(res_key(r), set()).add(comp)
+        names.add((res_key(r), comp, r[c["label_atom_id"]]))
+    out = []
+    for r in rows:
+        k, comp = res_key(r), r[c["label_comp_id"]]
+        here = present.get(k, set())
+        if (
+            r[c["label_alt_id"]] in _MISSING
+            and (k, comp) in with_alt
+            and comp not in here
+        ):
+            if len(here) != 1:
+                continue
+            (other,) = here
+            if (k, other, r[c["label_atom_id"]]) in names:
+                continue
+            moved = list(r)
+            for col in ("label_comp_id", "auth_comp_id"):
+                if col in c:
+                    moved[c[col]] = other
+            out.append(moved)
+            continue
+        out.append(r)
+    return out
 
 
 def _overlapping_residues(alt_rows: list, other_rows: list, res_key, c: dict) -> set:
