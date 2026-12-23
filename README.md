@@ -87,7 +87,10 @@ OUT/logs/run-*.tsv                 one log per batch run
 
 Statuses: `ok`, `no-interaction` (glycans but no contact with protein),
 `no-glycan`, `invalid` (SHACL), `failed`, `timeout`, `no-mmcif`. The batch exits
-with 1 when more than `--max-failure-rate` (0.2) of the entries fail.
+with 1 when more than `--max-failure-rate` (0.2) of the entries fail. An entry
+that had already failed before the run and fails again is counted as `repeated`
+as well, and left out of that fraction: a run that only retries known failures
+(`--skip-done` after a full run, or a small weekly update) does not fail.
 
 ## Reproducibility
 

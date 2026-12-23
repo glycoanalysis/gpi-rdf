@@ -28,6 +28,7 @@ from .output import MANIFEST_FIELDS, read_manifest, remove_entry, write_manifest
 
 _CODE = re.compile(r"^(?:pdb_0000)?([0-9][0-9a-z]{3})$")
 DONE = {"ok", "no-interaction", "no-glycan"}
+BAD = {"failed", "timeout", "invalid"}
 # An entry still running after this many seconds is abandoned and converted
 # again with --crop (cif.crop_polymer). Cutting the protein down to the glycan's
 # neighbourhood turns an hour into twenty seconds on the structures where
@@ -213,6 +214,13 @@ def run_batch(  # noqa: PLR0912, PLR0913, PLR0915
     out.mkdir(parents=True, exist_ok=True)
     (out / "logs").mkdir(exist_ok=True)
     manifest = read_manifest(out)
+    # Entries that had already failed before this run. When one fails again it
+    # is also counted as "repeated", so that the exit status can leave it out:
+    # a run with --skip-done, or a small weekly update, can consist of little
+    # more than such entries, and their failing again says nothing new about
+    # the run (2026-12-20: 2 of 2 entries, both failing since the first full
+    # run, failed the whole batch).
+    known_bad = {pid for pid, row in manifest.items() if row.get("status") in BAD}
     stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     counts: dict[str, int] = {}
 
@@ -281,6 +289,8 @@ def run_batch(  # noqa: PLR0912, PLR0913, PLR0915
             w.writerow(row)
             fh.flush()
             counts[row["status"]] = counts.get(row["status"], 0) + 1
+            if row["status"] in BAD and row["pid"] in known_bad:
+                counts["repeated"] = counts.get("repeated", 0) + 1
             if row["status"] in DONE or row["pid"] not in manifest:
                 manifest[row["pid"]] = row
             else:  # keep the last good output; note the failure
