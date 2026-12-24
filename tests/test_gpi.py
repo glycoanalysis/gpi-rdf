@@ -550,8 +550,8 @@ def test_batch_update_pack(repository, tmp_path):
     tar = pack(out)
     names = tarfile.open(tar).getnames()
     assert "gpi/turtle/pdb_00001ax1.ttl.gz" in names
-    assert {"gpi/gpi.ttl", "gpi/chpi-geometry.ttl", "gpi/dataset.ttl",
-            "gpi/manifest.tsv"} <= set(names)  # fmt: skip
+    assert {"gpi/gpi.ttl", "gpi/chpi-geometry.ttl", "gpi/hbond-atoms.ttl",
+            "gpi/dataset.ttl", "gpi/manifest.tsv"} <= set(names)  # fmt: skip
     ds = Graph().parse(out / "dataset.ttl")
     s = stats(out)
     assert s["entries"] == 1
@@ -561,8 +561,14 @@ def test_batch_update_pack(repository, tmp_path):
     assert bins
     assert all(int(geo.value(b, GPI.entry_count)) == 1 for b in bins)
     assert (out / "geometry" / "pdb_00001ax1.tsv").exists()
+    # and its hydrogen bonds with protein, per glycan atom
+    hb = Graph().parse(out / "hbond-atoms.ttl")
+    counts = list(hb.subjects(RDF.type, GPI.HBondAtomCount))
+    assert counts
+    assert all(str(hb.value(c, GPI.glycan_atom_name)) for c in counts)
+    assert (out / "hbond-atoms" / "pdb_00001ax1.tsv").exists()
     assert (URIRef("http://glycoinfo.org/gpi/dataset"), VOID.triples,
-            Literal(s["triples"] + len(geo))) in ds  # fmt: skip
+            Literal(s["triples"] + len(geo) + len(hb))) in ds  # fmt: skip
     dataset = URIRef("http://glycoinfo.org/gpi/dataset")
     assert list(ds.objects(dataset, DCTERMS.identifier)) == [Literal("gpi")]
     assert [o.language for o in ds.objects(dataset, RDFS.label)] == ["en"]

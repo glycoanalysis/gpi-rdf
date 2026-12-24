@@ -13,6 +13,7 @@ from rdflib import RDF, RDFS, XSD, Graph, Literal, URIRef
 from . import __version__
 from .figures import install as install_vis
 from .geometry import write as write_geometry
+from .hbonds import write as write_hbonds
 from .namespaces import CCBY, DATASET, DCAT, DCTERMS, GPI, PAV, PROV, VOID
 from .output import read_manifest
 
@@ -43,7 +44,7 @@ def dataset_graph(
     out: Path, public_base: str = DEFAULT_PUBLIC_BASE, extra_triples: int = 0
 ) -> Graph:
     """extra_triples: triples of the other files loaded with the entries
-    (chpi-geometry.ttl), counted into void:triples."""
+    (chpi-geometry.ttl, hbond-atoms.ttl), counted into void:triples."""
     s = stats(out)
     g = Graph()
     for p, ns in [("void", VOID), ("dcat", DCAT), ("dcterms", DCTERMS), ("pav", PAV),
@@ -91,20 +92,28 @@ def dataset_graph(
 
 
 def pack(out: Path, public_base: str = DEFAULT_PUBLIC_BASE, jobs: int = 4) -> Path:
-    """Write OUT/gpi.ttl, OUT/chpi-geometry.ttl, OUT/dataset.ttl and
-    OUT/gpi.tar.gz (all Turtle, the vocabulary, the CH-pi geometry bins, the
-    dataset description and the manifest)."""
+    """Write OUT/gpi.ttl, OUT/chpi-geometry.ttl, OUT/hbond-atoms.ttl,
+    OUT/dataset.ttl and OUT/gpi.tar.gz (all Turtle, the vocabulary, the CH-pi
+    geometry bins, the hydrogen-bond atom counts, the dataset description and
+    the manifest)."""
     (out / "gpi.ttl").write_text(files("gpi_rdf.data").joinpath("gpi.ttl").read_text())
     if (out / "figures").is_dir():  # also when pack runs without a batch
         install_vis(out / "figures")
     _geo, geo_triples, _errors = write_geometry(out, jobs)
-    dataset_graph(out, public_base, geo_triples).serialize(
+    _hb, hb_triples, _hb_errors = write_hbonds(out, jobs)
+    dataset_graph(out, public_base, geo_triples + hb_triples).serialize(
         out / "dataset.ttl", format="turtle"
     )
     tar = out / "gpi.tar.gz"
     tmp = out / ".gpi.tar.gz.tmp"
     with tarfile.open(tmp, "w:gz") as tf:
-        for name in ("gpi.ttl", "chpi-geometry.ttl", "dataset.ttl", "manifest.tsv"):
+        for name in (
+            "gpi.ttl",
+            "chpi-geometry.ttl",
+            "hbond-atoms.ttl",
+            "dataset.ttl",
+            "manifest.tsv",
+        ):
             if (out / name).exists():
                 tf.add(out / name, arcname=f"gpi/{name}")
         for f in sorted((out / "turtle").glob("*.ttl.gz")):

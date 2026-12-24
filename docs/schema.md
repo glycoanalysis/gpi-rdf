@@ -249,6 +249,34 @@ SELECT ?sugar ?residue ?h ?angle ?contacts ?entries WHERE {
 }
 ```
 
+### Hydrogen bonds per glycan atom
+
+`gpi-rdf pack` also counts which atom of a sugar makes hydrogen bonds with which
+kind of protein residue, and writes one `gpi:HBondAtomCount` per entry, glycan
+chain (`label_asym_id`), sugar, glycan atom and partner residue in
+`hbond-atoms.ttl` (loaded with the entries). The atom name is otherwise only in
+the label of each hydrogen bond, and parsing 640,000 labels and joining them to
+TCarp takes minutes. All four ProLIF hydrogen-bond types with a protein residue;
+one contact per glycan residue, glycan atom and partner residue, whatever the
+models, altlocs, direction and explicit or implicit form. The nodes join TCarp
+by entry and chain, like the residue summaries, so the counts can be split by
+what the glycan is (attached, ligand, detergent):
+
+```sparql
+PREFIX gpi: <http://glyconavi.org/ontology/gpi#>
+PREFIX gn:  <http://glyconavi.org/ontology/pdb#>
+SELECT ?sugar ?atom ?residue (COUNT(DISTINCT ?e) AS ?entries) (SUM(?n) AS ?contacts) WHERE {
+  ?c a gpi:HBondAtomCount ; gpi:about_entry ?e ; gpi:label_asym_id ?asym ;
+     gpi:glycan_comp ?sugar ; gpi:glycan_atom_name ?atom ;
+     gpi:partner_comp ?residue ; gpi:contact_count ?n .
+  FILTER NOT EXISTS {   # ligands only: leave out glycans attached to the protein
+    ?e gn:has_PDB_model_glycan ?mg . ?mg gn:has_asym_id ?asym ;
+       gn:has_model/gn:has_aglycone_link/gn:has_aglycone_type "polymer" .
+  }
+}
+GROUP BY ?sugar ?atom ?residue
+```
+
 ## Notes for a querier
 
 - **Ask for both classes.** `?i a gpi:HydrogenBond` alone returns hydrogen
