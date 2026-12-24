@@ -50,7 +50,18 @@ def test_entry_rows_counts_each_contact_once(tmp_path):
     _chpi(g, pid, 1, "A", "chpi GAL B3 C4 - PNP B1", "GAL", "PNP", 3.0, 160.0,
           context=GPI.InterChainInteraction, atoms="30_40")  # fmt: skip
     # another C-H of the same residue: a contact of its own
-    _chpi(g, pid, 1, "A", "chpi BMA B2 C5 - TRP A60", "BMA", "TRP", 3.04, 120.0, atoms="11_20")
+    _chpi(
+        g,
+        pid,
+        1,
+        "A",
+        "chpi BMA B2 C5 - TRP A60",
+        "BMA",
+        "TRP",
+        3.04,
+        120.0,
+        atoms="11_20",
+    )
     rows = entry_rows(_write(tmp_path, pid, g))
     assert rows == [
         ("chpi BMA B2 C3 - TRP A60", "BMA", "TRP", 3.55, 142.0),
@@ -68,12 +79,32 @@ def test_entry_without_chpi_is_not_parsed(tmp_path):
 def test_bins_cache_and_graph(tmp_path):
     out = tmp_path
     g1 = Graph()
-    _chpi(g1, "pdb_00001abc", 1, "A", "chpi BMA B2 C3 - TRP A60", "BMA", "TRP", 3.55, 142.0)
+    _chpi(
+        g1,
+        "pdb_00001abc",
+        1,
+        "A",
+        "chpi BMA B2 C3 - TRP A60",
+        "BMA",
+        "TRP",
+        3.55,
+        142.0,
+    )
     _chpi(g1, "pdb_00001abc", 1, "A", "chpi BMA B2 C5 - TRP A60", "BMA", "TRP", 3.51, 144.9,
           atoms="11_20")  # fmt: skip
     _write(out, "pdb_00001abc", g1)
     g2 = Graph()
-    _chpi(g2, "pdb_00002abc", 1, "none", "chpi BMA C2 C3 - TRP A61", "BMA", "TRP", 3.59, 140.0)
+    _chpi(
+        g2,
+        "pdb_00002abc",
+        1,
+        "none",
+        "chpi BMA C2 C3 - TRP A61",
+        "BMA",
+        "TRP",
+        3.59,
+        140.0,
+    )
     _chpi(g2, "pdb_00002abc", 1, "none", "chpi GAL C3 C4 - TYR A9", "GAL", "TYR", 2.95, 165.0,
           atoms="12_20")  # fmt: skip
     p2 = _write(out, "pdb_00002abc", g2)

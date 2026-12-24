@@ -135,7 +135,9 @@ def collect(out: Path, jobs: int = 4) -> tuple[dict[tuple, list], list[str]]:
     [contacts, set of entries]}, and the entries that could not be read."""
     turtle = sorted((out / "turtle").glob("*.ttl.gz"))
     have = {t.name.removesuffix(".ttl.gz") for t in turtle}
-    for cache in (out / "geometry").glob("*.tsv") if (out / "geometry").is_dir() else []:
+    for cache in (
+        (out / "geometry").glob("*.tsv") if (out / "geometry").is_dir() else []
+    ):
         if cache.stem not in have:  # the entry was removed
             cache.unlink()
     bins: dict[tuple, list] = defaultdict(lambda: [0, set()])

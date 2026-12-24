@@ -39,7 +39,9 @@ def stats(out: Path) -> dict:
     }
 
 
-def dataset_graph(out: Path, public_base: str = DEFAULT_PUBLIC_BASE, extra_triples: int = 0) -> Graph:
+def dataset_graph(
+    out: Path, public_base: str = DEFAULT_PUBLIC_BASE, extra_triples: int = 0
+) -> Graph:
     """extra_triples: triples of the other files loaded with the entries
     (chpi-geometry.ttl), counted into void:triples."""
     s = stats(out)
@@ -96,7 +98,9 @@ def pack(out: Path, public_base: str = DEFAULT_PUBLIC_BASE, jobs: int = 4) -> Pa
     if (out / "figures").is_dir():  # also when pack runs without a batch
         install_vis(out / "figures")
     _geo, geo_triples, _errors = write_geometry(out, jobs)
-    dataset_graph(out, public_base, geo_triples).serialize(out / "dataset.ttl", format="turtle")
+    dataset_graph(out, public_base, geo_triples).serialize(
+        out / "dataset.ttl", format="turtle"
+    )
     tar = out / "gpi.tar.gz"
     tmp = out / ".gpi.tar.gz.tmp"
     with tarfile.open(tmp, "w:gz") as tf:

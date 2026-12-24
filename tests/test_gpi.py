@@ -550,12 +550,19 @@ def test_batch_update_pack(repository, tmp_path):
     tar = pack(out)
     names = tarfile.open(tar).getnames()
     assert "gpi/turtle/pdb_00001ax1.ttl.gz" in names
-    assert {"gpi/gpi.ttl", "gpi/dataset.ttl", "gpi/manifest.tsv"} <= set(names)
+    assert {"gpi/gpi.ttl", "gpi/chpi-geometry.ttl", "gpi/dataset.ttl",
+            "gpi/manifest.tsv"} <= set(names)  # fmt: skip
     ds = Graph().parse(out / "dataset.ttl")
     s = stats(out)
     assert s["entries"] == 1
+    # 1AX1 has CH-pi contacts with protein: the bins are written and counted
+    geo = Graph().parse(out / "chpi-geometry.ttl")
+    bins = list(geo.subjects(RDF.type, GPI.CHPiGeometryBin))
+    assert bins
+    assert all(int(geo.value(b, GPI.entry_count)) == 1 for b in bins)
+    assert (out / "geometry" / "pdb_00001ax1.tsv").exists()
     assert (URIRef("http://glycoinfo.org/gpi/dataset"), VOID.triples,
-            Literal(s["triples"])) in ds  # fmt: skip
+            Literal(s["triples"] + len(geo))) in ds  # fmt: skip
     dataset = URIRef("http://glycoinfo.org/gpi/dataset")
     assert list(ds.objects(dataset, DCTERMS.identifier)) == [Literal("gpi")]
     assert [o.language for o in ds.objects(dataset, RDFS.label)] == ["en"]
