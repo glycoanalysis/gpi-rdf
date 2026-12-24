@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import gzip
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -118,6 +119,9 @@ def main(argv: list[str] | None = None) -> int:  # noqa: PLR0911
     k = sub.add_parser("pack", help="write gpi.tar.gz, dataset.ttl and gpi.ttl")
     k.add_argument("--out", type=Path, required=True)
     k.add_argument("--public-base", default=None)
+    k.add_argument("--jobs", type=int, default=4,
+                   help="processes reading the Turtle for the CH-pi geometry bins "
+                        "(0: CPUs - 1); entries already read are cached in OUT/geometry")  # fmt: skip
 
     s = sub.add_parser("stats", help="counts and sizes of the output")
     s.add_argument("--out", type=Path, required=True)
@@ -159,8 +163,12 @@ def main(argv: list[str] | None = None) -> int:  # noqa: PLR0911
     if a.cmd == "pack":
         from .pack import DEFAULT_PUBLIC_BASE, pack, stats
 
-        tar = pack(a.out, a.public_base or DEFAULT_PUBLIC_BASE)
-        print(json.dumps({**stats(a.out), "tar": str(tar), "tar_bytes": tar.stat().st_size}))  # fmt: skip
+        jobs = a.jobs if a.jobs > 0 else max(1, (os.cpu_count() or 2) - 1)
+        tar = pack(a.out, a.public_base or DEFAULT_PUBLIC_BASE, jobs=jobs)
+        err = a.out / "geometry" / "errors.tsv"
+        geo_errors = len(err.read_text().splitlines()) if err.exists() else 0
+        print(json.dumps({**stats(a.out), "tar": str(tar), "tar_bytes": tar.stat().st_size,
+                          "chpi_geometry_errors": geo_errors}))  # fmt: skip
         return 0
 
     if a.cmd == "stats":

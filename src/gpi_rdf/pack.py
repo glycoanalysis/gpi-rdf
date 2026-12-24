@@ -12,6 +12,7 @@ from rdflib import RDF, RDFS, XSD, Graph, Literal, URIRef
 
 from . import __version__
 from .figures import install as install_vis
+from .geometry import write as write_geometry
 from .namespaces import CCBY, DATASET, DCAT, DCTERMS, GPI, PAV, PROV, VOID
 from .output import read_manifest
 
@@ -38,7 +39,11 @@ def stats(out: Path) -> dict:
     }
 
 
-def dataset_graph(out: Path, public_base: str = DEFAULT_PUBLIC_BASE) -> Graph:
+def dataset_graph(
+    out: Path, public_base: str = DEFAULT_PUBLIC_BASE, extra_triples: int = 0
+) -> Graph:
+    """extra_triples: triples of the other files loaded with the entries
+    (chpi-geometry.ttl), counted into void:triples."""
     s = stats(out)
     g = Graph()
     for p, ns in [("void", VOID), ("dcat", DCAT), ("dcterms", DCTERMS), ("pav", PAV),
@@ -72,7 +77,7 @@ def dataset_graph(out: Path, public_base: str = DEFAULT_PUBLIC_BASE) -> Graph:
     g.add((ds, VOID.vocabulary, URIRef(str(GPI))))
     g.add((ds, VOID.sparqlEndpoint, URIRef("https://sparql.glyconavi.org/sparql")))
     g.add((ds, VOID.dataDump, dump))
-    g.add((ds, VOID.triples, Literal(s["triples"])))
+    g.add((ds, VOID.triples, Literal(s["triples"] + extra_triples)))
     g.add((ds, VOID.entities, Literal(s["entries"])))
     dist = URIRef(f"{public_base}/turtle/gpi.tar.gz#distribution")
     g.add((ds, DCAT.distribution, dist))
@@ -85,17 +90,21 @@ def dataset_graph(out: Path, public_base: str = DEFAULT_PUBLIC_BASE) -> Graph:
     return g
 
 
-def pack(out: Path, public_base: str = DEFAULT_PUBLIC_BASE) -> Path:
-    """Write OUT/gpi.ttl, OUT/dataset.ttl and OUT/gpi.tar.gz (all Turtle, the
-    vocabulary, the dataset description and the manifest)."""
+def pack(out: Path, public_base: str = DEFAULT_PUBLIC_BASE, jobs: int = 4) -> Path:
+    """Write OUT/gpi.ttl, OUT/chpi-geometry.ttl, OUT/dataset.ttl and
+    OUT/gpi.tar.gz (all Turtle, the vocabulary, the CH-pi geometry bins, the
+    dataset description and the manifest)."""
     (out / "gpi.ttl").write_text(files("gpi_rdf.data").joinpath("gpi.ttl").read_text())
     if (out / "figures").is_dir():  # also when pack runs without a batch
         install_vis(out / "figures")
-    dataset_graph(out, public_base).serialize(out / "dataset.ttl", format="turtle")
+    _geo, geo_triples, _errors = write_geometry(out, jobs)
+    dataset_graph(out, public_base, geo_triples).serialize(
+        out / "dataset.ttl", format="turtle"
+    )
     tar = out / "gpi.tar.gz"
     tmp = out / ".gpi.tar.gz.tmp"
     with tarfile.open(tmp, "w:gz") as tf:
-        for name in ("gpi.ttl", "dataset.ttl", "manifest.tsv"):
+        for name in ("gpi.ttl", "chpi-geometry.ttl", "dataset.ttl", "manifest.tsv"):
             if (out / name).exists():
                 tf.add(out / name, arcname=f"gpi/{name}")
         for f in sorted((out / "turtle").glob("*.ttl.gz")):

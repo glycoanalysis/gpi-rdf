@@ -129,6 +129,8 @@ gpi:ResidueInteractionSummary a owl:Class ;
     skos:broadMatch obo:NCIT_C18963 .
 
 gpi:InteractionFigure a owl:Class ; rdfs:subClassOf foaf:Image ; rdfs:label "interaction figure"@en .
+gpi:CHPiGeometryBin a owl:Class ; rdfs:label "CH-pi geometry bin"@en ;
+    rdfs:comment "Count over the whole dataset of CH-pi contacts (ProLIF CHPi, glycan-protein) of one sugar and one ring residue whose hydrogen to ring centroid distance and C-H...centroid angle fall in one bin (0.1 angstrom by 5 degrees, by the lower bound). One contact per entry, glycan residue, C-H carbon and ring residue, measured in the first model and altloc that has it. Written by gpi-rdf pack in chpi-geometry.ttl."@en .
 
 gpi:Role a owl:Class ; rdfs:subClassOf sio:SIO_000016 ; rdfs:label "role of the glycan in a directed interaction"@en .
 gpi:Donor    a gpi:Role ; rdfs:label "donor"@en .
@@ -231,6 +233,14 @@ gpi:min_distance a owl:DatatypeProperty ; rdfs:domain gpi:ResidueInteractionSumm
     rdfs:comment "Minimum interaction distance over instances (angstrom)."@en .
 gpi:mean_distance a owl:DatatypeProperty ; rdfs:domain gpi:ResidueInteractionSummary ; rdfs:range xsd:decimal ;
     rdfs:comment "Mean interaction distance over instances (angstrom)."@en .
+gpi:h_distance_min a owl:DatatypeProperty ; rdfs:domain gpi:CHPiGeometryBin ; rdfs:range xsd:decimal ;
+    rdfs:comment "Lower bound of the hydrogen to ring centroid distance of the bin (angstrom); the bin is 0.1 angstrom wide."@en .
+gpi:chpi_angle_min a owl:DatatypeProperty ; rdfs:domain gpi:CHPiGeometryBin ; rdfs:range xsd:integer ;
+    rdfs:comment "Lower bound of the C-H...centroid angle of the bin (degree); the bin is 5 degrees wide."@en .
+gpi:contact_count a owl:DatatypeProperty ; rdfs:domain gpi:CHPiGeometryBin ; rdfs:range xsd:integer ;
+    rdfs:comment "Contacts in the bin."@en .
+gpi:entry_count a owl:DatatypeProperty ; rdfs:domain gpi:CHPiGeometryBin ; rdfs:range xsd:integer ;
+    rdfs:comment "PDB entries with at least one contact in the bin."@en .
 gpi:parameters a owl:DatatypeProperty ; rdfs:domain prov:Activity ; rdfs:range xsd:string ;
     rdfs:comment "JSON of the interaction types and parameters used."@en .
 gpi:mmcif_revision_date a owl:DatatypeProperty ; rdfs:domain prov:Activity ; rdfs:range xsd:date .
