@@ -35,7 +35,7 @@ docker run --rm -v /path/to/entry:/in:ro -v $PWD/out:/out ghcr.io/glycoanalysis/
 | `gpi-rdf entry FILE.cif[.gz] --out OUT` | one entry |
 | `gpi-rdf batch --repository REPO --out OUT [--mode update\|all\|ids] [--jobs N]` | entries of a TCarpRDF repository |
 | `gpi-rdf batch --files *.cif.gz --out OUT` | any mmCIF files |
-| `gpi-rdf pack --out OUT` | `gpi.tar.gz`, `dataset.ttl` (VoID/DCAT), `gpi.ttl` |
+| `gpi-rdf pack --out OUT [--jobs N]` | `gpi.tar.gz`, `dataset.ttl` (VoID/DCAT), `gpi.ttl`, `chpi-geometry.ttl` (CH-pi geometry bins of the whole output) |
 | `gpi-rdf stats --out OUT` | counts and sizes |
 | `gpi-rdf validate FILE.ttl[.gz]...` | SHACL check |
 
@@ -83,6 +83,8 @@ OUT/figures/{pdb_00001ax1}/*.html  2D interaction diagrams
 OUT/invalid/                       graphs that failed SHACL (not published)
 OUT/manifest.tsv                   status, counts and sizes per entry
 OUT/logs/run-*.tsv                 one log per batch run
+OUT/chpi-geometry.ttl              CH-pi geometry bins of the whole output (pack)
+OUT/geometry/{pdb_00001ax1}.tsv    CH-pi contacts of one entry, read again by pack while its Turtle is unchanged
 ```
 
 Statuses: `ok`, `no-interaction` (glycans but no contact with protein),

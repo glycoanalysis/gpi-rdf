@@ -229,6 +229,26 @@ SELECT ?profile ?software ?version ?revision WHERE {
 }
 ```
 
+### CH-pi geometry over the whole dataset
+
+`gpi-rdf pack` counts the CH-pi contacts of all entries in bins of the hydrogen to
+ring centroid distance (0.1 Å) and the C-H...centroid angle (5°), per sugar and
+ring residue, and writes them as `gpi:CHPiGeometryBin` in `chpi-geometry.ttl`
+(loaded with the entries). Counting the same from the interactions joins two
+measurement nodes for every CH-pi interaction and takes minutes. Only ProLIF's
+`CHPi` (not `CHPiRing`, the same contact again) with a protein residue; one
+contact per entry, glycan residue, C-H carbon and ring residue, measured in the
+first model and altloc that has it.
+
+```sparql
+PREFIX gpi: <http://glyconavi.org/ontology/gpi#>
+SELECT ?sugar ?residue ?h ?angle ?contacts ?entries WHERE {
+  ?b a gpi:CHPiGeometryBin ; gpi:glycan_comp ?sugar ; gpi:partner_comp ?residue ;
+     gpi:h_distance_min ?h ; gpi:chpi_angle_min ?angle ;
+     gpi:contact_count ?contacts ; gpi:entry_count ?entries .
+}
+```
+
 ## Notes for a querier
 
 - **Ask for both classes.** `?i a gpi:HydrogenBond` alone returns hydrogen

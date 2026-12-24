@@ -6,6 +6,8 @@ OUT/
   invalid/{pid}.ttl.gz       graphs that failed SHACL, with {pid}.shacl.txt
   manifest.tsv               one row per entry ever processed
   logs/run-*.tsv             one file per batch run
+  chpi-geometry.ttl          CH-pi geometry bins of the whole output (pack)
+  geometry/{pid}.tsv         CH-pi contacts of one entry, cached by pack
 """
 
 from __future__ import annotations
