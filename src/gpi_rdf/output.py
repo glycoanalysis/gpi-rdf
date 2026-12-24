@@ -8,6 +8,8 @@ OUT/
   logs/run-*.tsv             one file per batch run
   chpi-geometry.ttl          CH-pi geometry bins of the whole output (pack)
   geometry/{pid}.tsv         CH-pi contacts of one entry, cached by pack
+  hbond-atoms.ttl            hydrogen bonds per glycan atom and partner residue (pack)
+  hbond-atoms/{pid}.tsv      the same of one entry, cached by pack
 """
 
 from __future__ import annotations

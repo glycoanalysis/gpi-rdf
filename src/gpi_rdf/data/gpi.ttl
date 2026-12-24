@@ -131,6 +131,8 @@ gpi:ResidueInteractionSummary a owl:Class ;
 gpi:InteractionFigure a owl:Class ; rdfs:subClassOf foaf:Image ; rdfs:label "interaction figure"@en .
 gpi:CHPiGeometryBin a owl:Class ; rdfs:label "CH-pi geometry bin"@en ;
     rdfs:comment "Count over the whole dataset of CH-pi contacts (ProLIF CHPi, glycan-protein) of one sugar and one ring residue whose hydrogen to ring centroid distance and C-H...centroid angle fall in one bin (0.1 angstrom by 5 degrees, by the lower bound). One contact per entry, glycan residue, C-H carbon and ring residue, measured in the first model and altloc that has it. Written by gpi-rdf pack in chpi-geometry.ttl."@en .
+gpi:HBondAtomCount a owl:Class ; rdfs:label "hydrogen bonds of a glycan atom"@en ;
+    rdfs:comment "Hydrogen bonds (ProLIF HBDonor, HBAcceptor and their implicit forms, glycan-protein) of one PDB entry made by one atom of one sugar of one glycan chain (label_asym_id) with one kind of protein residue. One contact per glycan residue, glycan atom and partner residue, whatever the models, altlocs, direction and explicit or implicit form. The atom is named as in atom_site (auth_atom_id). Joined to TCarp by gpi:about_entry and gpi:label_asym_id, like a residue summary. Written by gpi-rdf pack in hbond-atoms.ttl."@en .
 
 gpi:Role a owl:Class ; rdfs:subClassOf sio:SIO_000016 ; rdfs:label "role of the glycan in a directed interaction"@en .
 gpi:Donor    a gpi:Role ; rdfs:label "donor"@en .
@@ -237,8 +239,10 @@ gpi:h_distance_min a owl:DatatypeProperty ; rdfs:domain gpi:CHPiGeometryBin ; rd
     rdfs:comment "Lower bound of the hydrogen to ring centroid distance of the bin (angstrom); the bin is 0.1 angstrom wide."@en .
 gpi:chpi_angle_min a owl:DatatypeProperty ; rdfs:domain gpi:CHPiGeometryBin ; rdfs:range xsd:integer ;
     rdfs:comment "Lower bound of the C-H...centroid angle of the bin (degree); the bin is 5 degrees wide."@en .
-gpi:contact_count a owl:DatatypeProperty ; rdfs:domain gpi:CHPiGeometryBin ; rdfs:range xsd:integer ;
-    rdfs:comment "Contacts in the bin."@en .
+gpi:contact_count a owl:DatatypeProperty ; rdfs:range xsd:integer ;
+    rdfs:comment "Contacts counted (in a gpi:CHPiGeometryBin or a gpi:HBondAtomCount)."@en .
+gpi:glycan_atom_name a owl:DatatypeProperty ; rdfs:domain gpi:HBondAtomCount ; rdfs:range xsd:string ;
+    rdfs:comment "Atom name of the glycan side (atom_site auth_atom_id), such as O6 or N2."@en .
 gpi:entry_count a owl:DatatypeProperty ; rdfs:domain gpi:CHPiGeometryBin ; rdfs:range xsd:integer ;
     rdfs:comment "PDB entries with at least one contact in the bin."@en .
 gpi:parameters a owl:DatatypeProperty ; rdfs:domain prov:Activity ; rdfs:range xsd:string ;
